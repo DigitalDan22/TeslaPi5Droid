@@ -1,23 +1,19 @@
-From 77397412515e47fcfe918f313cde740448f4b7a1 Mon Sep 17 00:00:00 2001
-From: Roman Stratiienko <r.stratiienko@gmail.com>
-Date: Mon, 17 Aug 2020 00:02:12 +0300
-Subject: [PATCH 1/6] cmd: adtimg: Add support getting FDT using 'id' field.
+From 2a5b69ce00f35a2215a52abedabcb01a2dc69362 Mon Sep 17 00:00:00 2001
+From: Tesla Android Pi 5 Maintainer <maintainer@tesla-android-rpi5.local>
+Date: Sun, 27 Dec 2026 17:53:30 +0000
+Subject: [PATCH 1/2] cmd: adtimg: Add support getting FDT using id field
 
-Idea is based on:
-https://patchwork.ozlabs.org/cover/1202575/
-
-Signed-off-by: Roman Stratiienko <r.stratiienko@gmail.com>
 ---
- boot/image-android-dt.c    | 43 +++++++++++++++++++
- cmd/adtimg.c               | 86 ++++++++++++++++++++++++++++++++++++++
+ boot/image-android-dt.c    | 43 +++++++++++++++++++++
+ cmd/adtimg.c               | 78 ++++++++++++++++++++++++++++++++++++++
  include/image-android-dt.h |  2 +
- 3 files changed, 131 insertions(+)
+ 3 files changed, 123 insertions(+)
 
 diff --git a/boot/image-android-dt.c b/boot/image-android-dt.c
-index fb014190d4..9c5bfe96c7 100644
+index 653835ce..55cc50ee 100644
 --- a/boot/image-android-dt.c
 +++ b/boot/image-android-dt.c
-@@ -73,6 +73,49 @@ bool android_dt_get_fdt_by_index(ulong hdr_addr, u32 index, ulong *addr,
+@@ -72,6 +72,49 @@ bool android_dt_get_fdt_by_index(ulong hdr_addr, u32 index, ulong *addr,
  	return true;
  }
  
@@ -28,7 +24,7 @@ index fb014190d4..9c5bfe96c7 100644
 +	const struct dt_table_entry *e;
 +	u32 entry_count, entries_offset, entry_size;
 +	ulong e_addr;
-+	u32 dt_offset, dt_size, dt_index;
++	u32 dt_offset = 0, dt_size = 0, dt_index = 0;
 +	bool found = false;
 +
 +	hdr = map_sysmem(hdr_addr, sizeof(*hdr));
@@ -37,11 +33,11 @@ index fb014190d4..9c5bfe96c7 100644
 +	entry_size = fdt32_to_cpu(hdr->dt_entry_size);
 +	unmap_sysmem(hdr);
 +
-+	for (int index = 0; index < entry_count; index++) {
-+		e_addr = hdr_addr + entries_offset + index * entry_size;
++	for (u32 i = 0; i < entry_count; i++) {
++		e_addr = hdr_addr + entries_offset + i * entry_size;
 +		e = map_sysmem(e_addr, sizeof(*e));
 +		if (fdt32_to_cpu(e->id) == id) {
-+			dt_index = index;
++			dt_index = i;
 +			dt_offset = fdt32_to_cpu(e->dt_offset);
 +			dt_size = fdt32_to_cpu(e->dt_size);
 +			found = true;
@@ -64,22 +60,22 @@ index fb014190d4..9c5bfe96c7 100644
 +	return true;
 +}
 +
- #if !defined(CONFIG_SPL_BUILD)
+ #if !defined(CONFIG_XPL_BUILD)
  static void android_dt_print_fdt_info(const struct fdt_header *fdt)
  {
 diff --git a/cmd/adtimg.c b/cmd/adtimg.c
-index f4b5cbf35b..279d94ebb2 100644
+index 53f33764..2dd391c2 100644
 --- a/cmd/adtimg.c
 +++ b/cmd/adtimg.c
 @@ -11,6 +11,7 @@
- #include <common.h>
+ #include <image-android-dt.h>
  
  #define OPT_INDEX	"--index"
 +#define OPT_ID		"--id"
  
  /*
   * Current/working DTB/DTBO Android image address.
-@@ -125,6 +126,33 @@ static int adtimg_getopt_index(int argc, char *const argv[], u32 *index,
+@@ -164,6 +165,79 @@ static int adtimg_get_dt_by_index(int argc, char *const argv[])
  	return CMD_RET_SUCCESS;
  }
  
@@ -110,17 +106,10 @@ index f4b5cbf35b..279d94ebb2 100644
 +	return CMD_RET_SUCCESS;
 +}
 +
- static int adtimg_get_dt_by_index(int argc, char *const argv[])
- {
- 	ulong addr;
-@@ -164,6 +192,61 @@ static int adtimg_get_dt_by_index(int argc, char *const argv[])
- 	return CMD_RET_SUCCESS;
- }
- 
 +static int adtimg_get_dt_by_id(int argc, char *const argv[])
 +{
 +	ulong addr;
-+	u32 id, index, size;
++	u32 id, size, index;
 +	int ret;
 +	char *avar = NULL, *svar = NULL, *ivar = NULL;
 +
@@ -131,7 +120,7 @@ index f4b5cbf35b..279d94ebb2 100644
 +	if (!android_dt_get_fdt_by_id(working_img, id, &addr, &size, &index))
 +		return CMD_RET_FAILURE;
 +
-+	if (avar && svar && ivar) {
++	if (avar && svar) {
 +		ret = env_set_hex(avar, addr);
 +		if (ret) {
 +			printf("Error: Can't set '%s' to 0x%lx\n", avar, addr);
@@ -142,21 +131,12 @@ index f4b5cbf35b..279d94ebb2 100644
 +			printf("Error: Can't set '%s' to 0x%x\n", svar, size);
 +			return CMD_RET_FAILURE;
 +		}
-+		ret = env_set_hex(ivar, index);
-+		if (ret) {
-+			printf("Error: Can't set '%s' to 0x%x\n", ivar, index);
-+			return CMD_RET_FAILURE;
-+		}
-+	} else if (avar && svar) {
-+		ret = env_set_hex(avar, addr);
-+		if (ret) {
-+			printf("Error: Can't set '%s' to 0x%lx\n", avar, addr);
-+			return CMD_RET_FAILURE;
-+		}
-+		ret = env_set_hex(svar, size);
-+		if (ret) {
-+			printf("Error: Can't set '%s' to 0x%x\n", svar, size);
-+			return CMD_RET_FAILURE;
++		if (ivar) {
++			ret = env_set_ulong(ivar, index);
++			if (ret) {
++				printf("Error: Can't set '%s' to %u\n", ivar, index);
++				return CMD_RET_FAILURE;
++			}
 +		}
 +	} else if (avar) {
 +		ret = env_set_hex(avar, addr);
@@ -175,7 +155,7 @@ index f4b5cbf35b..279d94ebb2 100644
  static int adtimg_get_dt(int argc, char *const argv[])
  {
  	if (argc < 2) {
-@@ -178,6 +261,9 @@ static int adtimg_get_dt(int argc, char *const argv[])
+@@ -178,6 +252,9 @@ static int adtimg_get_dt(int argc, char *const argv[])
  	if (!strncmp(argv[0], OPT_INDEX, sizeof(OPT_INDEX) - 1))
  		return adtimg_get_dt_by_index(argc, argv);
  
@@ -185,8 +165,16 @@ index f4b5cbf35b..279d94ebb2 100644
  	printf("Error: Option '%s' not supported\n", argv[0]);
  	return CMD_RET_FAILURE;
  }
+@@ -235,6 +312,7 @@ U_BOOT_CMD(
+ 	"addr <addr> - Set image location to <addr>\n"
+ 	"adtimg dump        - Print out image contents\n"
+ 	"adtimg get dt --index=<index> [avar [svar]]         - Get DT address/size by index\n"
++	"adtimg get dt --id=<id> [avar [svar [ivar]]]        - Get DT address/size/index by id\n"
+ 	"\n"
+ 	"Legend:\n"
+ 	"  - <addr>: DTB/DTBO image address (hex) in RAM\n"
 diff --git a/include/image-android-dt.h b/include/image-android-dt.h
-index 9a3aa8fa30..69f28ddf9e 100644
+index d255744e..385d170a 100644
 --- a/include/image-android-dt.h
 +++ b/include/image-android-dt.h
 @@ -12,6 +12,8 @@
@@ -194,10 +182,10 @@ index 9a3aa8fa30..69f28ddf9e 100644
  bool android_dt_get_fdt_by_index(ulong hdr_addr, u32 index, ulong *addr,
  				 u32 *size);
 +bool android_dt_get_fdt_by_id(ulong hdr_addr, u32 id, ulong *addr,
-+				 u32 *size, u32 *index);
++			      u32 *size, u32 *index);
  
- #if !defined(CONFIG_SPL_BUILD)
+ #if !defined(CONFIG_XPL_BUILD)
  void android_dt_print_contents(ulong hdr_addr);
 -- 
-2.37.2
+2.56.1
 

@@ -1,0 +1,144 @@
+From 8be3b302db7795d3d7802f6cc5c8689e434104a6 Mon Sep 17 00:00:00 2001
+From: Tesla Android Pi 5 Maintainer <maintainer@tesla-android-rpi5.local>
+Date: Sun, 27 Dec 2026 17:51:19 +0000
+Subject: [PATCH 1/2] rpi5: replace Pi 4/CM4/Radxa products with
+ tesla_android_rpi5
+
+---
+ products/AndroidProducts.mk                   | 20 ++++------------
+ products/tesla_android_radxa_zero.mk          | 20 ----------------
+ products/tesla_android_rpi4.mk                | 24 -------------------
+ ...a_android_cm4.mk => tesla_android_rpi5.mk} | 14 +++++------
+ 4 files changed, 12 insertions(+), 66 deletions(-)
+ delete mode 100755 products/tesla_android_radxa_zero.mk
+ delete mode 100755 products/tesla_android_rpi4.mk
+ rename products/{tesla_android_cm4.mk => tesla_android_rpi5.mk} (53%)
+ mode change 100755 => 100644
+
+diff --git a/products/AndroidProducts.mk b/products/AndroidProducts.mk
+index 1baaf51..123e40c 100755
+--- a/products/AndroidProducts.mk
++++ b/products/AndroidProducts.mk
+@@ -1,21 +1,11 @@
+ # SPDX-License-Identifier: Apache-2.0
+ #
+-# Copyright (C) 2022 Tesla Android Project
+-#
++# Copyright (C) 2022-2026 Tesla Android Project (Raspberry Pi 5 Edition)
+ 
+ PRODUCT_MAKEFILES := \
+-    $(LOCAL_DIR)/tesla_android_rpi4.mk \
+-    $(LOCAL_DIR)/tesla_android_cm4.mk \
+-    $(LOCAL_DIR)/tesla_android_radxa_zero.mk
++    $(LOCAL_DIR)/tesla_android_rpi5.mk
+ 
+ COMMON_LUNCH_CHOICES := \
+-    tesla_android_rpi4-user \
+-    tesla_android_rpi4-userdebug \
+-    tesla_android_rpi4-eng \
+-    tesla_android_cm4-user \
+-    tesla_android_cm4-userdebug \
+-    tesla_android_cm4-eng \
+-    tesla_android_radxa_zero-user \
+-    tesla_android_radxa_zero-userdebug \
+-    tesla_android_radxa_zero-eng
+-
++    tesla_android_rpi5-user \
++    tesla_android_rpi5-userdebug \
++    tesla_android_rpi5-eng
+diff --git a/products/tesla_android_radxa_zero.mk b/products/tesla_android_radxa_zero.mk
+deleted file mode 100755
+index 52cf891..0000000
+--- a/products/tesla_android_radxa_zero.mk
++++ /dev/null
+@@ -1,20 +0,0 @@
+-# SPDX-License-Identifier: Apache-2.0
+-#
+-# Copyright (C) 2023 Tesla Android Project
+-
+-$(call inherit-product, vendor/tesla-android/vendor.mk)
+-
+-$(call inherit-product, vendor/devices-community/radxa_zero/radxa_zero.mk)
+-
+-PRODUCT_BOARD_PLATFORM := amlogic
+-PRODUCT_NAME := tesla_android_radxa_zero
+-PRODUCT_DEVICE := radxa_zero
+-PRODUCT_BRAND := radxa_zero
+-PRODUCT_MODEL := radxa_zero
+-PRODUCT_MANUFACTURER := radxa
+-
+-PRODUCT_PROPERTY_OVERRIDES += \
+-    ro.tesla-android.device=radxa_zero \
+-    persist.tesla-android.updater.uri=https://ota.teslaandroid.com/api/v1/radxa_zero/release \
+-
+-GD_LCD_DENSITY = 200
+diff --git a/products/tesla_android_rpi4.mk b/products/tesla_android_rpi4.mk
+deleted file mode 100755
+index ab874b2..0000000
+--- a/products/tesla_android_rpi4.mk
++++ /dev/null
+@@ -1,24 +0,0 @@
+-# SPDX-License-Identifier: Apache-2.0
+-#
+-# Copyright (C) 2022 Tesla Android Project
+-
+-$(call inherit-product, vendor/tesla-android/vendor.mk)
+-
+-$(call inherit-product, vendor/devices-community/gd_rpi4/gd_rpi4.mk)
+-
+-PRODUCT_BOARD_PLATFORM := broadcom
+-PRODUCT_NAME := tesla_android_rpi4
+-PRODUCT_DEVICE := gd_rpi4
+-PRODUCT_BRAND := RaspberryPI
+-PRODUCT_MODEL := rpi4
+-PRODUCT_MANUFACTURER := RaspberryPiFoundation
+-
+-PRODUCT_PROPERTY_OVERRIDES += \
+-    ro.tesla-android.device=rpi4 \
+-    persist.tesla-android.updater.uri=https://ota.teslaandroid.com/api/v1/rpi4/release \
+-
+-GD_LCD_DENSITY = 200
+-
+-PRODUCT_COPY_FILES += \
+-    vendor/tesla-android/init/init.argonfan.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.argonfan.rc \
+-    vendor/tesla-android/init/argonfan.sh:$(TARGET_COPY_OUT_VENDOR)/etc/argonfan.sh \
+diff --git a/products/tesla_android_cm4.mk b/products/tesla_android_rpi5.mk
+old mode 100755
+new mode 100644
+similarity index 53%
+rename from products/tesla_android_cm4.mk
+rename to products/tesla_android_rpi5.mk
+index be4f22a..7e2160a
+--- a/products/tesla_android_cm4.mk
++++ b/products/tesla_android_rpi5.mk
+@@ -1,20 +1,20 @@
+ # SPDX-License-Identifier: Apache-2.0
+ #
+-# Copyright (C) 2022 Tesla Android Project
++# Copyright (C) 2022-2026 Tesla Android Project (Raspberry Pi 5 Edition)
+ 
+ $(call inherit-product, vendor/tesla-android/vendor.mk)
+ 
+-$(call inherit-product, vendor/devices-community/gd_cm4/gd_cm4.mk)
++$(call inherit-product, vendor/devices-community/gd_rpi5/gd_rpi5.mk)
+ 
+ PRODUCT_BOARD_PLATFORM := broadcom
+-PRODUCT_NAME := tesla_android_cm4
+-PRODUCT_DEVICE := gd_cm4
++PRODUCT_NAME := tesla_android_rpi5
++PRODUCT_DEVICE := gd_rpi5
+ PRODUCT_BRAND := RaspberryPI
+-PRODUCT_MODEL := cm4
++PRODUCT_MODEL := rpi5
+ PRODUCT_MANUFACTURER := RaspberryPiFoundation
+ 
+ PRODUCT_PROPERTY_OVERRIDES += \
+-    ro.tesla-android.device=cm4 \
+-    persist.tesla-android.updater.uri=https://ota.teslaandroid.com/api/v1/cm4/release \
++    ro.tesla-android.device=rpi5 \
++    persist.tesla-android.updater.uri=https://ota.teslaandroid.com/api/v1/rpi5/release \
+ 
+ GD_LCD_DENSITY = 200
+-- 
+2.56.1
+

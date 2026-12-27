@@ -1,0 +1,38 @@
+From df4dc8fa9670484d896a5de4faa57728d1d839c3 Mon Sep 17 00:00:00 2001
+From: Tesla Android Pi 5 Maintainer <maintainer@tesla-android-rpi5.local>
+Date: Sun, 27 Dec 2026 17:56:45 +0000
+Subject: [PATCH] Switch to beta channel (rpi5)
+
+---
+ products/tesla_android_rpi5.mk | 2 +-
+ vendor.mk                      | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/products/tesla_android_rpi5.mk b/products/tesla_android_rpi5.mk
+index 7e2160a..49374db 100644
+--- a/products/tesla_android_rpi5.mk
++++ b/products/tesla_android_rpi5.mk
+@@ -15,6 +15,6 @@ PRODUCT_MANUFACTURER := RaspberryPiFoundation
+ 
+ PRODUCT_PROPERTY_OVERRIDES += \
+     ro.tesla-android.device=rpi5 \
+-    persist.tesla-android.updater.uri=https://ota.teslaandroid.com/api/v1/rpi5/release \
++    persist.tesla-android.updater.uri=https://ota.beta.teslaandroid.com/api/v1/rpi5/beta \
+ 
+ GD_LCD_DENSITY = 200
+diff --git a/vendor.mk b/vendor.mk
+index 5ca161a..5ed522e 100755
+--- a/vendor.mk
++++ b/vendor.mk
+@@ -10,7 +10,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
+ # Flavor and signing
+ 
+ PRODUCT_PROPERTY_OVERRIDES += \
+-    persist.tesla-android.releasetype=RELEASE \
++    persist.tesla-android.releasetype=BETA \
+ 
+ #PRODUCT_DEFAULT_DEV_CERTIFICATE := $(LOCAL_PATH)/signing/releasekey
+ PRODUCT_OTA_PUBLIC_KEYS := $(LOCAL_PATH)/signing/platform
+-- 
+2.56.1
+

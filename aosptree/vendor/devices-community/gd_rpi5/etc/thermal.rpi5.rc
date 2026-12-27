@@ -1,0 +1,18 @@
+# ==============================================================================
+# Raspberry Pi 5 Dynamic Thermal & Active Fan Manager Service
+# ==============================================================================
+
+service rpi5_thermal_manager /vendor/bin/sh /vendor/bin/rpi5_thermal_manager.sh
+    class late_start
+    user root
+    group root
+    seclabel u:r:init:s0
+    disabled
+
+on property:sys.boot_completed=1
+    start rpi5_thermal_manager
+
+# Re-apply immediately when user changes thermal profile via:
+#   setprop persist.tesla-android.thermal.profile <balanced|cool|performance>
+on property:persist.tesla-android.thermal.profile=*
+    restart rpi5_thermal_manager

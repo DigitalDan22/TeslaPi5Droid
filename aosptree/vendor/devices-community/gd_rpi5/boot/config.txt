@@ -1,0 +1,85 @@
+# ==============================================================================
+# Tesla Android - Raspberry Pi 5 (BCM2712 + RP1) Boot & Thermal Configuration
+# ==============================================================================
+# Supports both microSD and M.2 NVMe SSD (PCIe HAT+) boot drives.
+# Note: On Raspberry Pi 5, VPU firmware and PSCI armstub are stored in EEPROM;
+#       legacy Pi 4 start4x.elf / fixup4x.dat / armstub=bl31.bin are not used.
+
+[all]
+arm_64bit=1
+kernel=u-boot.bin
+
+# Dedicated Raspberry Pi 5 UART debug connector (ttyAMA10 @ 115200)
+enable_uart=1
+uart_2ndstage=1
+
+# Graphics: VideoCore VII (V3D 7.1) + VC4 KMS
+dtoverlay=vc4-kms-v3d-pi5
+dtoverlay=cma,cma-512
+max_framebuffers=2
+
+# Headless KMS boot fallback (ensures SurfaceFlinger + virtual display initialize without HDMI)
+hdmi_force_hotplug=1
+
+# Disable unused probing/splash to cut boot time and idle power
+disable_splash=1
+boot_delay=0
+camera_auto_detect=0
+display_auto_detect=0
+
+# Bluetooth (CYW43455)
+dtparam=krnbt=on
+
+# USB-C OTG (ADB / fastboot / peripheral mode on BCM2712 DWC2)
+dtoverlay=dwc2,dr_mode=peripheral
+
+# ==============================================================================
+# Storage: M.2 NVMe SSD (PCIe FFC / M.2 HAT+) + microSD
+# ==============================================================================
+# Enable PCIe external connector for NVMe drives (safe to leave enabled when booting from SD).
+# PCIe Gen 2 (default) delivers ~450 MB/s with ~1.0-1.5W less PHY heat and higher drive compatibility.
+# To opt into PCIe Gen 3 (~800+ MB/s, higher heat), change pciex1_gen=2 to pciex1_gen=3.
+dtparam=pciex1
+dtparam=pciex1_gen=2
+
+# ==============================================================================
+# Active Heatsink PWM Fan Curve (Pi 5 Built-in 4-pin Fan Header)
+# ==============================================================================
+# Proactive 4-stage automotive curve: begins gentle airflow at 42C (instead of stock 50C)
+# to prevent heatsink heat-soak inside enclosed car consoles/gloveboxes, reaching 100% by 70C
+# (10C below the 80C firmware throttle point).
+dtparam=cooling_fan=on
+
+# Stage 0: 42.0C (off at 38.0C) -> ~33% PWM (whisper-quiet circulation)
+dtparam=fan_temp0=42000
+dtparam=fan_temp0_hyst=4000
+dtparam=fan_temp0_speed=85
+
+# Stage 1: 52.0C (down at 48.0C) -> ~55% PWM (active heat rejection)
+dtparam=fan_temp1=52000
+dtparam=fan_temp1_hyst=4000
+dtparam=fan_temp1_speed=140
+
+# Stage 2: 62.0C (down at 58.0C) -> ~78% PWM (sustained load / warm cabin)
+dtparam=fan_temp2=62000
+dtparam=fan_temp2_hyst=4000
+dtparam=fan_temp2_speed=200
+
+# Stage 3: 70.0C (down at 65.0C) -> 100% PWM (maximum airflow before CPU soft-throttle)
+dtparam=fan_temp3=70000
+dtparam=fan_temp3_hyst=5000
+dtparam=fan_temp3_speed=255
+
+# ==============================================================================
+# Boot & Silicon Power Tuning
+# ==============================================================================
+# Limit boot-time full turbo boost to 30 seconds (down from 60s)
+initial_turbo=30
+
+# Optional: Hardware-level CPU frequency cap or conservative undervolt.
+# The runtime thermal manager already caps balanced mode at 2000 MHz (Cortex-A76 efficiency
+# sweet spot), so leaving firmware defaults allows switching to 'performance' (2400 MHz) live.
+# Uncomment below if you want a hard firmware-level power envelope (e.g., 5V/3A USB-C ports):
+#arm_freq=2000
+#over_voltage_delta=-25000
+#usb_max_current_enable=1

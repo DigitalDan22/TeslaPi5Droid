@@ -1,0 +1,26 @@
+From 36fc8fa22f90b98a967a090a967813843857d180 Mon Sep 17 00:00:00 2001
+From: Tesla Android Pi 5 Maintainer <maintainer@tesla-android-rpi5.local>
+Date: Sun, 27 Dec 2026 18:31:14 +0000
+Subject: [PATCH] virtual_touchscreen: fix class_create() signature for Linux
+ 6.6+
+
+---
+ drivers/input/touchscreen/virtual_touchscreen.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/input/touchscreen/virtual_touchscreen.c b/drivers/input/touchscreen/virtual_touchscreen.c
+index 24c50b7bf..3ef8c54bd 100644
+--- a/drivers/input/touchscreen/virtual_touchscreen.c
++++ b/drivers/input/touchscreen/virtual_touchscreen.c
+@@ -79,7 +79,7 @@ static int __init virt_ts_init(void)
+     }
+     printk ("virtual_touchscreen: Major=%d\n", Major);
+ 
+-    cl = class_create(THIS_MODULE, DEVICE_NAME);
++    cl = class_create(DEVICE_NAME);
+     if (!IS_ERR(cl)) {
+ 	    dev = device_create(cl, NULL, MKDEV(Major,0), NULL, DEVICE_NAME);
+     }
+-- 
+2.56.1
+

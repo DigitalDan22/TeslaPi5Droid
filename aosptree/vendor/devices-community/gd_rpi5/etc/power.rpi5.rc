@@ -1,0 +1,27 @@
+# ==============================================================================
+# Raspberry Pi 5 (BCM2712) CPUfreq, GPU, PCIe/NVMe & VM Power Tuning
+# ==============================================================================
+
+on early-init
+    # Switch all 4 Cortex-A76 cores to schedutil with responsive ramp-down
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/schedutil/rate_limit_us 4000
+
+on boot
+    # Allow kernel thermal zone 0 (BCM2712 SoC) to poll rapidly for smooth PWM fan steps
+    write /sys/class/thermal/thermal_zone0/mode enabled
+    write /sys/class/thermal/thermal_zone0/polling_delay 500
+    write /sys/class/thermal/thermal_zone0/polling_delay_passive 250
+
+    # Reduce background VM writeback wakeups (less SD/NVMe heat & flash wear)
+    write /proc/sys/vm/dirty_writeback_centisecs 1500
+    write /proc/sys/vm/dirty_expire_centisecs 3000
+    write /proc/sys/vm/swappiness 60
+
+on property:sys.boot_completed=1
+    # Re-apply schedutil after Android boot-time performance boost ends
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/schedutil/rate_limit_us 5000
+    # Cap initial balanced boost at 2.0 GHz (Cortex-A76 efficiency sweet spot);
+    # rpi5_thermal_manager further adjusts this dynamically based on profile & temperature.
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2000000

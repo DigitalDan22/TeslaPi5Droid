@@ -1,5 +1,5 @@
-def SHARED_WORKSPACE_PATH = "/mnt/bx500/workspaces/tesla_android-rpi4"
-def BASE_PATH = "/mnt/bx500/overlays/tesla_android-rpi4"
+def SHARED_WORKSPACE_PATH = "/mnt/bx500/workspaces/tesla_android-rpi5"
+def BASE_PATH = "/mnt/bx500/overlays/tesla_android-rpi5"
 
 def getRepoURL() {
     sh "git config --get remote.origin.url > .git/remote-url"
@@ -53,7 +53,7 @@ pipeline {
                         sh "mkdir -p ${SHARED_WORKSPACE_PATH} ${BASE_PATH}/merged"
                         sh """
                             if ! mountpoint -q ${BASE_PATH}/merged; then
-                        		sudo mount --bind ${SHARED_WORKSPACE_PATH} ${BASE_PATH}/merged
+                                sudo mount --bind ${SHARED_WORKSPACE_PATH} ${BASE_PATH}/merged
                             fi
                         """
                     } else {
@@ -78,9 +78,8 @@ pipeline {
             steps {
                 dir("${BASE_PATH}/merged") {
                     sh '''
-                        mkdir -p patches-aosp/vendor || true
                         mkdir -p patches-aosp/vendor/tesla-android || true
-                        cp -R jenkins/0001-Switch-to-beta-channel.patch patches-aosp/vendor/tesla-android/0001-Switch-to-beta-channel.patch
+                        cp -R jenkins/0003-Switch-to-beta-channel.patch patches-aosp/vendor/tesla-android/0003-Switch-to-beta-channel.patch
                     '''
                 }
             }
@@ -108,23 +107,23 @@ pipeline {
                 }
             }
         }
-        stage('Compile RPI4') {
+        stage('Compile RPI5') {
             steps {
                 dir("${BASE_PATH}/merged") {
-                    sh './build_rpi4.sh'
+                    sh './build_rpi5.sh'
                 }
             }
         }
-        stage('Capture artifacts RPI4') {
+        stage('Capture artifacts RPI5') {
             steps {
                 script {
                     file = readFile("${BASE_PATH}/merged/aosptree/vendor/tesla-android/vendor.mk");
                     VERSION = getVersion(file);
-                    ARTIFACT_NAME = 'TeslaAndroid-' + VERSION + '-CI-' + getCurrentBranch()  + '-' + getCommitSha() + '-BUILD-' + getBuildNumber() + '-rpi4'
+                    ARTIFACT_NAME = 'TeslaAndroid-' + VERSION + '-CI-' + getCurrentBranch()  + '-' + getCommitSha() + '-BUILD-' + getBuildNumber() + '-rpi5'
                 }
                 dir("${BASE_PATH}/merged/out") {
                     sh """
-                        mv tesla_android_rpi4-ota-${env.BUILD_NUMBER}.zip ${ARTIFACT_NAME}-OTA.zip
+                        mv tesla_android_rpi5-ota-${env.BUILD_NUMBER}.zip ${ARTIFACT_NAME}-OTA.zip
                         mv sdcard.img ${ARTIFACT_NAME}-single-image-installer.img
                         mv images.tar.gz ${ARTIFACT_NAME}-images.tar.gz
                         zip ${ARTIFACT_NAME}-single-image-installer.img.zip ${ARTIFACT_NAME}-single-image-installer.img
@@ -147,26 +146,26 @@ pipeline {
         }
     }
     post {
-	    success {
-	        script {
-	            setBuildStatus("Build succeeded", "SUCCESS");
-	                sh "sudo umount -l ${BASE_PATH}/merged"
-	            if (getCurrentBranch() != 'main') {
-	                sh "sudo rm -rf ${BASE_PATH}/upper ${BASE_PATH}/work"
-	            }
-	        }
-	    }
-	    failure {
-	        script {
-	            setBuildStatus("Build failed", "FAILURE");
-	            if (getCurrentBranch() == 'develop') {
-	                sh "sudo umount -l ${BASE_PATH}/merged"
-	                sh "sudo rm -rf ${SHARED_WORKSPACE_PATH}"
-	            } else {
-	                sh "sudo umount -l ${BASE_PATH}/merged"
-	                sh "sudo rm -rf ${BASE_PATH}/upper ${BASE_PATH}/work"
-	            }
-	        }
-	    }
-      }
+        success {
+            script {
+                setBuildStatus("Build succeeded", "SUCCESS");
+                sh "sudo umount -l ${BASE_PATH}/merged"
+                if (getCurrentBranch() != 'main') {
+                    sh "sudo rm -rf ${BASE_PATH}/upper ${BASE_PATH}/work"
+                }
+            }
+        }
+        failure {
+            script {
+                setBuildStatus("Build failed", "FAILURE");
+                if (getCurrentBranch() == 'develop') {
+                    sh "sudo umount -l ${BASE_PATH}/merged"
+                    sh "sudo rm -rf ${SHARED_WORKSPACE_PATH}"
+                } else {
+                    sh "sudo umount -l ${BASE_PATH}/merged"
+                    sh "sudo rm -rf ${BASE_PATH}/upper ${BASE_PATH}/work"
+                }
+            }
+        }
+    }
 }

@@ -1,0 +1,27 @@
+From 313211ff7fbef7f9cc67897e07e19acf1f01828f Mon Sep 17 00:00:00 2001
+From: Tesla Android Pi 5 Maintainer <maintainer@tesla-android-rpi5.local>
+Date: Sun, 27 Dec 2026 17:53:30 +0000
+Subject: [PATCH] rpi5: load audio.rpi5.xml configuration directly
+
+---
+ audio/audio_hw.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/audio/audio_hw.c b/audio/audio_hw.c
+index 3aa24b0..d9a9a20 100644
+--- a/audio/audio_hw.c
++++ b/audio/audio_hw.c
+@@ -2471,8 +2471,8 @@ static int adev_open(const hw_module_t *module, const char *name,
+     adev->hw_device.close_input_stream = adev_close_input_stream;
+     adev->hw_device.dump = adev_dump;
+ 
+-    property_get("ro.product.device", property, "generic");
+-    snprintf(file_name, sizeof(file_name), "%s/audio.%s.xml", ETC_PATH, property);
++    /* Raspberry Pi 5 headless audio configuration (Dummy ALSA PCM) */
++    snprintf(file_name, sizeof(file_name), "%s/audio.rpi5.xml", ETC_PATH);
+ 
+     ALOGV("Reading configuration from %s\n", file_name);
+     adev->cm = init_audio_config(file_name);
+-- 
+2.56.1
+

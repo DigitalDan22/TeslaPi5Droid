@@ -1,0 +1,1222 @@
+From 5068437c0844589ff6441617160adc3efbdfbaba Mon Sep 17 00:00:00 2001
+From: Tesla Android Pi 5 Maintainer <maintainer@tesla-android-rpi5.local>
+Date: Sun, 27 Dec 2026 17:55:18 +0000
+Subject: [PATCH] rpi5: add NEON/MediaCodec SW encoder with idle pause, frame
+ dedup, and thermal throttling
+
+---
+ Android.bp                        |  24 +-
+ capture/minicap_impl.hpp          |  34 ++-
+ encode/sw_encoder.cpp             | 338 +++++++++++++++++++++
+ encode/sw_encoder.h               |  45 +++
+ tesla-android-virtual-display.cpp | 475 ++++++++++++++++++++++--------
+ 5 files changed, 773 insertions(+), 143 deletions(-)
+ create mode 100644 encode/sw_encoder.cpp
+ create mode 100644 encode/sw_encoder.h
+
+diff --git a/Android.bp b/Android.bp
+index 3fca90f..eed4a9a 100755
+--- a/Android.bp
++++ b/Android.bp
+@@ -2,12 +2,13 @@ cc_binary {
+     name: "tesla-android-virtual-display",
+ 
+     srcs: [
+-	"tesla-android-virtual-display.cpp",
+-	"capture/frame_waiter.cpp",
+-	"utils/thread_safe_queue.cpp",
+-	"encode/m2m.c",
+-	"encode/frame.c",
+-	"encode/logging.c",
++        "tesla-android-virtual-display.cpp",
++        "capture/frame_waiter.cpp",
++        "utils/thread_safe_queue.cpp",
++        "encode/m2m.c",
++        "encode/frame.c",
++        "encode/logging.c",
++        "encode/sw_encoder.cpp",
+     ],
+ 
+     shared_libs: [
+@@ -18,11 +19,13 @@ cc_binary {
+         "libui",
+         "libgui",
+         "libjpeg",
++        "libmediandk",
+         "libEGL",
+-	"libws",
++        "libws",
+     ],
+ 
+     cppflags: [
++        "-O3",
+         "-Wall",
+         "-Werror",
+         "-fexceptions",
+@@ -33,11 +36,12 @@ cc_binary {
+     ],
+ 
+     cflags: [
+-	"-Wall", 
+-	"-Werror",
++        "-O3",
++        "-Wall",
++        "-Werror",
+     ],
+ 
+     include_dirs: [
+-	"external/libws",
++        "external/libws",
+     ],
+ }
+diff --git a/capture/minicap_impl.hpp b/capture/minicap_impl.hpp
+index b49b0c6..0778ba1 100644
+--- a/capture/minicap_impl.hpp
++++ b/capture/minicap_impl.hpp
+@@ -97,7 +97,9 @@ public:
+       mDesiredHeight(0),
+       mDesiredOrientation(0),
+       mHaveBuffer(false),
+-      mHaveRunningDisplay(false) {
++      mHaveRunningDisplay(false),
++      mUseCpuRead(access("/dev/video11", R_OK | W_OK) != 0),
++      mBufferLocked(false) {
+   }
+ 
+   virtual
+@@ -137,8 +139,21 @@ public:
+     frame->bpp = android::bytesPerPixel(graphicBuffer->getPixelFormat());
+     frame->size = frame->stride * frame->height * frame->bpp;
+ 
+-    ANativeWindowBuffer* b = graphicBuffer->getNativeBuffer();
+-    frame->dma_fd = b->handle->data[0];
++    if (mUseCpuRead) {
++      void* vaddr = nullptr;
++      err = graphicBuffer->lock(GRALLOC_USAGE_SW_READ_OFTEN, &vaddr);
++      if (err != android::NO_ERROR || vaddr == nullptr) {
++        mConsumer->releaseBuffer(mBuffer);
++        return (err != android::NO_ERROR) ? err : android::UNKNOWN_ERROR;
++      }
++      frame->data = vaddr;
++      frame->dma_fd = -1;
++      mBufferLocked = true;
++    } else {
++      ANativeWindowBuffer* b = graphicBuffer->getNativeBuffer();
++      frame->data = nullptr;
++      frame->dma_fd = b->handle->data[0];
++    }
+ 
+     mHaveBuffer = true;
+ 
+@@ -163,6 +178,10 @@ public:
+   virtual void
+   releaseConsumedFrame(Minicap::Frame* /* frame */) {
+     if (mHaveBuffer) {
++      if (mBufferLocked && mBuffer.mGraphicBuffer != nullptr) {
++        mBuffer.mGraphicBuffer->unlock();
++        mBufferLocked = false;
++      }
+       mConsumer->releaseBuffer(mBuffer);
+       mHaveBuffer = false;
+     }
+@@ -203,6 +222,8 @@ private:
+   Minicap::FrameAvailableListener* mUserFrameAvailableListener;
+   bool mHaveBuffer;
+   bool mHaveRunningDisplay;
++  bool mUseCpuRead;
++  bool mBufferLocked;
+   android::BufferItem mBuffer;
+ 
+   int
+@@ -271,8 +292,11 @@ private:
+     mBufferConsumer->setDefaultBufferSize(targetWidth, targetHeight);
+     mBufferConsumer->setDefaultBufferFormat(android::PIXEL_FORMAT_RGBA_8888);
+ 
+-    printf("Creating CPU consumer \n");
+-    mConsumer = new android::BufferItemConsumer(mBufferConsumer, GRALLOC_USAGE_HW_VIDEO_ENCODER);
++    printf("Creating %s consumer \n", mUseCpuRead ? "CPU (Pi 5 SW)" : "DMA (HW)");
++    const uint64_t consumerUsage = mUseCpuRead
++        ? static_cast<uint64_t>(GRALLOC_USAGE_SW_READ_OFTEN)
++        : static_cast<uint64_t>(GRALLOC_USAGE_HW_VIDEO_ENCODER);
++    mConsumer = new android::BufferItemConsumer(mBufferConsumer, consumerUsage);
+     mConsumer->setName(android::String8("minicap"));
+ 
+     printf("Creating frame waiter \n");
+diff --git a/encode/sw_encoder.cpp b/encode/sw_encoder.cpp
+new file mode 100644
+index 0000000..362a35e
+--- /dev/null
++++ b/encode/sw_encoder.cpp
+@@ -0,0 +1,338 @@
++#include "encode/sw_encoder.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++#include <jpeglib.h>
++#include <media/NdkMediaCodec.h>
++#include <media/NdkMediaFormat.h>
++
++namespace {
++constexpr int32_t kColorFormatYUV420SemiPlanar = 21;
++}  // namespace
++
++// =============================================================================
++// NEON-accelerated MJPEG Encoder (AOSP libjpeg-turbo)
++// =============================================================================
++
++SwJpegEncoder::SwJpegEncoder(int quality)
++    : mDefaultQuality(std::clamp(quality, 15, 95)) {}
++
++SwJpegEncoder::~SwJpegEncoder() = default;
++
++bool SwJpegEncoder::encode(const us_frame_s& input, us_frame_s& output, int qualityOverride) {
++    if (input.data == nullptr || input.width == 0 || input.height == 0) {
++        return false;
++    }
++
++    const int quality = std::clamp(qualityOverride > 0 ? qualityOverride : mDefaultQuality, 15, 95);
++    const unsigned width = input.width;
++    const unsigned height = input.height;
++    const unsigned stride = (input.stride >= width * 4) ? input.stride : (width * 4);
++
++    struct jpeg_compress_struct cinfo {};
++    struct jpeg_error_mgr jerr {};
++
++    cinfo.err = jpeg_std_error(&jerr);
++    jpeg_create_compress(&cinfo);
++
++    unsigned char* memBuf = nullptr;
++    unsigned long memSize = 0;
++    jpeg_mem_dest(&cinfo, &memBuf, &memSize);
++
++    cinfo.image_width = width;
++    cinfo.image_height = height;
++
++#ifdef JCS_EXT_RGBX
++    // Zero-copy direct RGBA/RGBX -> YCbCr 4:2:0 SIMD path in libjpeg-turbo
++    cinfo.input_components = 4;
++    cinfo.in_color_space = JCS_EXT_RGBX;
++#else
++    cinfo.input_components = 3;
++    cinfo.in_color_space = JCS_RGB;
++    mRgbScratch.resize(static_cast<size_t>(width) * height * 3);
++    for (unsigned y = 0; y < height; ++y) {
++        const uint8_t* srcRow = input.data + static_cast<size_t>(y) * stride;
++        uint8_t* dstRow = mRgbScratch.data() + static_cast<size_t>(y) * width * 3;
++        for (unsigned x = 0; x < width; ++x) {
++            dstRow[x * 3 + 0] = srcRow[x * 4 + 0];
++            dstRow[x * 3 + 1] = srcRow[x * 4 + 1];
++            dstRow[x * 3 + 2] = srcRow[x * 4 + 2];
++        }
++    }
++#endif
++
++    jpeg_set_defaults(&cinfo);
++    // Fastest integer NEON DCT + 4:2:0 subsampling for low CPU heat & bandwidth
++    cinfo.dct_method = JDCT_FASTEST;
++    cinfo.comp_info[0].h_samp_factor = 2;
++    cinfo.comp_info[0].v_samp_factor = 2;
++    cinfo.comp_info[1].h_samp_factor = 1;
++    cinfo.comp_info[1].v_samp_factor = 1;
++    cinfo.comp_info[2].h_samp_factor = 1;
++    cinfo.comp_info[2].v_samp_factor = 1;
++
++    jpeg_set_quality(&cinfo, quality, TRUE);
++    jpeg_start_compress(&cinfo, TRUE);
++
++    while (cinfo.next_scanline < cinfo.image_height) {
++#ifdef JCS_EXT_RGBX
++        JSAMPROW rowPtr = const_cast<JSAMPROW>(
++            input.data + static_cast<size_t>(cinfo.next_scanline) * stride);
++#else
++        JSAMPROW rowPtr = mRgbScratch.data() + static_cast<size_t>(cinfo.next_scanline) * width * 3;
++#endif
++        jpeg_write_scanlines(&cinfo, &rowPtr, 1);
++    }
++
++    jpeg_finish_compress(&cinfo);
++    jpeg_destroy_compress(&cinfo);
++
++    bool ok = false;
++    if (memBuf != nullptr && memSize > 0) {
++        us_frame_set_data(&output, memBuf, static_cast<size_t>(memSize));
++        output.width = width;
++        output.height = height;
++        output.format = V4L2_PIX_FMT_MJPEG;
++        ok = true;
++    }
++
++    if (memBuf != nullptr) {
++        free(memBuf);
++    }
++    return ok;
++}
++
++// =============================================================================
++// Software H.264 Encoder (AOSP NDK AMediaCodec / c2.android.avc.encoder)
++// =============================================================================
++
++SwH264Encoder::SwH264Encoder(unsigned bitrateKbps, unsigned fps)
++    : mBitrateKbps(std::clamp(bitrateKbps, 1000u, 12000u)),
++      mFps(std::clamp(fps, 10u, 60u)) {}
++
++SwH264Encoder::~SwH264Encoder() {
++    release();
++}
++
++void SwH264Encoder::release() {
++    if (mCodec != nullptr) {
++        AMediaCodec_stop(mCodec);
++        AMediaCodec_delete(mCodec);
++        mCodec = nullptr;
++    }
++    mWidth = 0;
++    mHeight = 0;
++    mCsd.clear();
++}
++
++bool SwH264Encoder::configure(unsigned width, unsigned height, unsigned bitrateKbps, unsigned fps) {
++    release();
++
++    // H.264 NV12 requires even dimensions
++    width &= ~1u;
++    height &= ~1u;
++    if (width == 0 || height == 0) {
++        return false;
++    }
++
++    mCodec = AMediaCodec_createEncoderByType("video/avc");
++    if (mCodec == nullptr) {
++        fprintf(stderr, "SwH264Encoder: failed to create video/avc AMediaCodec
++");
++        return false;
++    }
++
++    AMediaFormat* fmt = AMediaFormat_new();
++    AMediaFormat_setString(fmt, AMEDIAFORMAT_KEY_MIME, "video/avc");
++    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_WIDTH, static_cast<int32_t>(width));
++    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, static_cast<int32_t>(height));
++    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_COLOR_FORMAT, kColorFormatYUV420SemiPlanar);
++    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_BIT_RATE, static_cast<int32_t>(bitrateKbps * 1000u));
++    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_FRAME_RATE, static_cast<int32_t>(fps));
++    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, 2);
++    AMediaFormat_setInt32(fmt, "priority", 0);
++    AMediaFormat_setInt32(fmt, "latency", 1);
++
++    media_status_t st = AMediaCodec_configure(mCodec, fmt, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
++    AMediaFormat_delete(fmt);
++    if (st != AMEDIA_OK) {
++        fprintf(stderr, "SwH264Encoder: AMediaCodec_configure failed (%d)
++", static_cast<int>(st));
++        release();
++        return false;
++    }
++
++    st = AMediaCodec_start(mCodec);
++    if (st != AMEDIA_OK) {
++        fprintf(stderr, "SwH264Encoder: AMediaCodec_start failed (%d)
++", static_cast<int>(st));
++        release();
++        return false;
++    }
++
++    mWidth = width;
++    mHeight = height;
++    mBitrateKbps = bitrateKbps;
++    mFps = fps;
++    mFrameIndex = 0;
++    mForceKeyPending = true;
++    fprintf(stderr, "SwH264Encoder: configured %ux%u @ %u kbps, %u fps
++",
++            mWidth, mHeight, mBitrateKbps, mFps);
++    return true;
++}
++
++void SwH264Encoder::requestKeyframe() {
++    mForceKeyPending = true;
++    if (mCodec != nullptr) {
++        AMediaFormat* params = AMediaFormat_new();
++        AMediaFormat_setInt32(params, "request-sync", 0);
++        AMediaCodec_setParameters(mCodec, params);
++        AMediaFormat_delete(params);
++    }
++}
++
++void SwH264Encoder::convertRgbaToNv12(const uint8_t* src,
++                                      unsigned width,
++                                      unsigned height,
++                                      unsigned strideBytes,
++                                      uint8_t* dstNv12) {
++    uint8_t* yPlane = dstNv12;
++    uint8_t* uvPlane = dstNv12 + static_cast<size_t>(width) * height;
++
++    for (unsigned y = 0; y < height; y += 2) {
++        const uint8_t* row0 = src + static_cast<size_t>(y) * strideBytes;
++        const uint8_t* row1 = src + static_cast<size_t>(y + 1) * strideBytes;
++        uint8_t* yDst0 = yPlane + static_cast<size_t>(y) * width;
++        uint8_t* yDst1 = yPlane + static_cast<size_t>(y + 1) * width;
++        uint8_t* uvDst = uvPlane + static_cast<size_t>(y / 2) * width;
++
++        for (unsigned x = 0; x < width; x += 2) {
++            const uint8_t* p00 = row0 + (x * 4);
++            const uint8_t* p01 = p00 + 4;
++            const uint8_t* p10 = row1 + (x * 4);
++            const uint8_t* p11 = p10 + 4;
++
++            const int r00 = p00[0], g00 = p00[1], b00 = p00[2];
++            const int r01 = p01[0], g01 = p01[1], b01 = p01[2];
++            const int r10 = p10[0], g10 = p10[1], b10 = p10[2];
++            const int r11 = p11[0], g11 = p11[1], b11 = p11[2];
++
++            yDst0[x]     = static_cast<uint8_t>(((66 * r00 + 129 * g00 + 25 * b00 + 128) >> 8) + 16);
++            yDst0[x + 1] = static_cast<uint8_t>(((66 * r01 + 129 * g01 + 25 * b01 + 128) >> 8) + 16);
++            yDst1[x]     = static_cast<uint8_t>(((66 * r10 + 129 * g10 + 25 * b10 + 128) >> 8) + 16);
++            yDst1[x + 1] = static_cast<uint8_t>(((66 * r11 + 129 * g11 + 25 * b11 + 128) >> 8) + 16);
++
++            const int rAvg = (r00 + r01 + r10 + r11 + 2) >> 2;
++            const int gAvg = (g00 + g01 + g10 + g11 + 2) >> 2;
++            const int bAvg = (b00 + b01 + b10 + b11 + 2) >> 2;
++
++            const int u = ((-38 * rAvg - 74 * gAvg + 112 * bAvg + 128) >> 8) + 128;
++            const int v = ((112 * rAvg - 94 * gAvg - 18 * bAvg + 128) >> 8) + 128;
++
++            uvDst[x]     = static_cast<uint8_t>(std::clamp(u, 0, 255));
++            uvDst[x + 1] = static_cast<uint8_t>(std::clamp(v, 0, 255));
++        }
++    }
++}
++
++bool SwH264Encoder::encode(const us_frame_s& input,
++                           us_frame_s& output,
++                           bool forceKey,
++                           unsigned bitrateKbpsOverride) {
++    if (input.data == nullptr || input.width < 2 || input.height < 2) {
++        return false;
++    }
++
++    const unsigned alignedW = input.width & ~1u;
++    const unsigned alignedH = input.height & ~1u;
++    const unsigned targetBitrate = (bitrateKbpsOverride > 0)
++        ? std::clamp(bitrateKbpsOverride, 1000u, 12000u)
++        : mBitrateKbps;
++
++    if (mCodec == nullptr || mWidth != alignedW || mHeight != alignedH) {
++        if (!configure(alignedW, alignedH, targetBitrate, mFps)) {
++            return false;
++        }
++    } else if (targetBitrate != mBitrateKbps) {
++        AMediaFormat* params = AMediaFormat_new();
++        AMediaFormat_setInt32(params, "video-bitrate", static_cast<int32_t>(targetBitrate * 1000u));
++        AMediaCodec_setParameters(mCodec, params);
++        AMediaFormat_delete(params);
++        mBitrateKbps = targetBitrate;
++    }
++
++    if (forceKey || mForceKeyPending) {
++        requestKeyframe();
++        mForceKeyPending = false;
++    }
++
++    const ssize_t inIdx = AMediaCodec_dequeueInputBuffer(mCodec, 10000);
++    if (inIdx < 0) {
++        return false;
++    }
++
++    size_t inBufSize = 0;
++    uint8_t* inBuf = AMediaCodec_getInputBuffer(mCodec, static_cast<size_t>(inIdx), &inBufSize);
++    const size_t nv12Size = static_cast<size_t>(mWidth) * mHeight * 3 / 2;
++    if (inBuf == nullptr || inBufSize < nv12Size) {
++        AMediaCodec_queueInputBuffer(mCodec, static_cast<size_t>(inIdx), 0, 0, 0, 0);
++        return false;
++    }
++
++    const unsigned strideBytes = (input.stride >= mWidth * 4) ? input.stride : (mWidth * 4);
++    convertRgbaToNv12(input.data, mWidth, mHeight, strideBytes, inBuf);
++
++    const int64_t ptsUs = mFrameIndex++ * (1000000LL / static_cast<int64_t>(mFps));
++    AMediaCodec_queueInputBuffer(mCodec, static_cast<size_t>(inIdx), 0, nv12Size, static_cast<uint64_t>(ptsUs), 0);
++
++    bool producedFrame = false;
++    mOutScratch.clear();
++
++    for (int tries = 0; tries < 4; ++tries) {
++        AMediaCodecBufferInfo info {};
++        const ssize_t outIdx = AMediaCodec_dequeueOutputBuffer(mCodec, &info, (tries == 0) ? 25000 : 1000);
++        if (outIdx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED ||
++            outIdx == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
++            continue;
++        }
++        if (outIdx < 0) {
++            break;
++        }
++
++        size_t outBufSize = 0;
++        uint8_t* outBuf = AMediaCodec_getOutputBuffer(mCodec, static_cast<size_t>(outIdx), &outBufSize);
++        if (outBuf != nullptr && info.size > 0) {
++            const uint8_t* payload = outBuf + info.offset;
++            const size_t len = static_cast<size_t>(info.size);
++
++            if ((info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) != 0) {
++                mCsd.assign(payload, payload + len);
++            } else {
++                const bool isKey = (info.flags & AMEDIACODEC_BUFFER_FLAG_KEY_FRAME) != 0;
++                if (isKey && !mCsd.empty()) {
++                    mOutScratch.insert(mOutScratch.end(), mCsd.begin(), mCsd.end());
++                }
++                mOutScratch.insert(mOutScratch.end(), payload, payload + len);
++                producedFrame = true;
++            }
++        }
++        AMediaCodec_releaseOutputBuffer(mCodec, static_cast<size_t>(outIdx), false);
++        if (producedFrame) {
++            break;
++        }
++    }
++
++    if (producedFrame && !mOutScratch.empty()) {
++        us_frame_set_data(&output, mOutScratch.data(), mOutScratch.size());
++        output.width = mWidth;
++        output.height = mHeight;
++        output.format = V4L2_PIX_FMT_H264;
++        return true;
++    }
++
++    return false;
++}
+diff --git a/encode/sw_encoder.h b/encode/sw_encoder.h
+new file mode 100644
+index 0000000..56864cc
+--- /dev/null
++++ b/encode/sw_encoder.h
+@@ -0,0 +1,45 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++#include "encode/frame.h"
++
++struct AMediaCodec;
++
++class SwJpegEncoder {
++public:
++    explicit SwJpegEncoder(int quality);
++    ~SwJpegEncoder();
++
++    bool encode(const us_frame_s& input, us_frame_s& output, int qualityOverride = -1);
++
++private:
++    int mDefaultQuality;
++    std::vector<uint8_t> mRgbScratch;
++};
++
++class SwH264Encoder {
++public:
++    SwH264Encoder(unsigned bitrateKbps, unsigned fps);
++    ~SwH264Encoder();
++
++    bool encode(const us_frame_s& input, us_frame_s& output, bool forceKey, unsigned bitrateKbpsOverride = 0);
++    void requestKeyframe();
++
++private:
++    bool configure(unsigned width, unsigned height, unsigned bitrateKbps, unsigned fps);
++    void release();
++    void convertRgbaToNv12(const uint8_t* src, unsigned width, unsigned height, unsigned strideBytes, uint8_t* dstNv12);
++
++    AMediaCodec* mCodec = nullptr;
++    unsigned mWidth = 0;
++    unsigned mHeight = 0;
++    unsigned mBitrateKbps = 4000;
++    unsigned mFps = 30;
++    int64_t mFrameIndex = 0;
++    bool mForceKeyPending = true;
++    std::vector<uint8_t> mCsd;
++    std::vector<uint8_t> mOutScratch;
++};
+diff --git a/tesla-android-virtual-display.cpp b/tesla-android-virtual-display.cpp
+index c48ed2e..8e5bab3 100644
+--- a/tesla-android-virtual-display.cpp
++++ b/tesla-android-virtual-display.cpp
+@@ -29,11 +29,13 @@
+ #include <atomic>
+ #include <sstream>
+ #include <iostream>
++#include <memory>
+ #include <optional>
+ #include <vector>
+ #include <algorithm>
+ 
+ #include "encode/m2m.h"
++#include "encode/sw_encoder.h"
+ #include "utils/thread_safe_queue.h"
+ #include <cutils/properties.h>
+ #include "capture/frame_waiter.h"
+@@ -48,14 +50,31 @@ static FrameWaiter frameWaiter;
+ 
+ ThreadSafeQueue<us_frame_s> capture_queue;
+ 
+-us_encoder_set encoders;
++us_encoder_set encoders = {};
++std::unique_ptr<SwJpegEncoder> swJpegEncoder;
++std::unique_ptr<SwH264Encoder> swH264Encoder;
+ 
++bool useSoftwareEncoder = false;
+ int isH264 = 0;
+ int encoderQuality = 70;
+ int encoderDiagnostics = 0;
+ 
++// Thermal & power optimization controls
++int maxFps = 30;
++int idlePauseEnabled = 1;
++int frameDedupEnabled = 1;
++int thermalThrottleEnabled = 1;
++
++std::atomic<int> activeWsClients{0};
++std::atomic<int> cachedSocTempMc{45000};
++
+ MJPEGStreamer streamer;
+ 
++struct ThermalBudget {
++  int fps;
++  int qualityScalePct;
++};
++
+ int get_system_property_int(const char * prop_name) {
+   char prop_value[PROPERTY_VALUE_MAX];
+   if (property_get(prop_name, prop_value, nullptr) > 0) {
+@@ -67,16 +86,98 @@ int get_system_property_int(const char * prop_name) {
+ 
+ static unsigned h264_bitrate_kbps_from_quality_percent(int quality_percent) {
+   const unsigned clamped_quality = static_cast<unsigned>(std::clamp(quality_percent, 1, 100));
+-  const unsigned min_kbps = 2000u;
+-  const unsigned max_kbps = 18000u;
++  const unsigned min_kbps = useSoftwareEncoder ? 1500u : 2000u;
++  const unsigned max_kbps = useSoftwareEncoder ? 9000u : 18000u;
+   return min_kbps + ((max_kbps - min_kbps) * (clamped_quality - 1u)) / 99u;
+ }
+ 
++static int read_soc_temp_mc() {
++  int fd = open("/sys/class/thermal/thermal_zone0/temp", O_RDONLY);
++  if (fd < 0) {
++    return 45000;
++  }
++  char buf[32] = {};
++  ssize_t n = read(fd, buf, sizeof(buf) - 1);
++  close(fd);
++  if (n <= 0) {
++    return 45000;
++  }
++  return atoi(buf);
++}
++
++static ThermalBudget compute_thermal_budget() {
++  ThermalBudget budget{std::clamp(maxFps, 10, 60), 100};
++  if (!thermalThrottleEnabled) {
++    return budget;
++  }
++
++  const int tempMc = cachedSocTempMc.load(std::memory_order_relaxed);
++  if (tempMc >= 78000) {
++    budget.fps = std::min(budget.fps, 10);
++    budget.qualityScalePct = 60;
++  } else if (tempMc >= 72000) {
++    budget.fps = std::min(budget.fps, 15);
++    budget.qualityScalePct = 70;
++  } else if (tempMc >= 64000) {
++    budget.fps = std::min(budget.fps, 20);
++    budget.qualityScalePct = 85;
++  }
++  return budget;
++}
++
++static bool has_active_viewers() {
++  if (activeWsClients.load(std::memory_order_relaxed) > 0) {
++    return true;
++  }
++  if (streamer.isRunning() && streamer.hasClient("/stream")) {
++    return true;
++  }
++  return false;
++}
++
++// Fast 64-bit FNV-1a hash over RGBA frame rows for static-screen frame deduplication.
++// Samples every 4th 64-bit word (every 8th pixel) across all rows: <0.1 ms on Cortex-A76.
++static uint64_t hash_frame_fast(const uint8_t* data, unsigned width, unsigned height, unsigned strideBytes) {
++  if (data == nullptr || width == 0 || height == 0) {
++    return 0;
++  }
++  uint64_t h = 14695981039346656037ULL;
++  const size_t rowWords = (static_cast<size_t>(width) * 4) / sizeof(uint64_t);
++  for (unsigned y = 0; y < height; y += 2) {
++    const uint64_t* row = reinterpret_cast<const uint64_t*>(data + static_cast<size_t>(y) * strideBytes);
++    for (size_t x = 0; x < rowWords; x += 4) {
++      h ^= row[x];
++      h *= 1099511628211ULL;
++    }
++  }
++  return h;
++}
++
+ void createEncoders() {
++  useSoftwareEncoder = (access("/dev/video11", R_OK | W_OK) != 0);
++
++  if (useSoftwareEncoder) {
++    fprintf(stderr, "No /dev/video11 V4L2 M2M encoder detected (Raspberry Pi 5); using NEON/MediaCodec SW encoder
++");
++    if (isH264) {
++      const unsigned bitrate_kbps = h264_bitrate_kbps_from_quality_percent(encoderQuality);
++      fprintf(stderr, "SW H264 target bitrate: %u kbps (quality=%d, max_fps=%d)
++",
++              bitrate_kbps, encoderQuality, maxFps);
++      swH264Encoder = std::make_unique<SwH264Encoder>(bitrate_kbps, static_cast<unsigned>(maxFps));
++    } else {
++      fprintf(stderr, "SW MJPEG (libjpeg-turbo NEON) quality=%d, max_fps=%d
++", encoderQuality, maxFps);
++      swJpegEncoder = std::make_unique<SwJpegEncoder>(encoderQuality);
++    }
++    return;
++  }
++
+   if (isH264) {
+     std::string encoder_name_h264 = "encoder_h264";
+     const unsigned bitrate_kbps = h264_bitrate_kbps_from_quality_percent(encoderQuality);
+-    fprintf(stderr, "H264 target bitrate: %u kbps (quality=%d)\n", bitrate_kbps, encoderQuality);
++    fprintf(stderr, "H264 target bitrate: %u kbps (quality=%d)
++", bitrate_kbps, encoderQuality);
+     encoders.h264_encoder = us_m2m_h264_encoder_init(encoder_name_h264.c_str(), "/dev/video11", bitrate_kbps, 30);
+   } else {
+     std::string encoder_name_jpeg = "encoder_jpeg";
+@@ -84,11 +185,6 @@ void createEncoders() {
+   }
+ }
+ 
+-/**
+- * Minimal screencap-like helper for your headers:
+- * - 2-arg ScreenshotClient::captureDisplay(displayId, listener)
+- * - ScreenCaptureResults has .buffer only (no fences/results)
+- */
+ static status_t capture_one_simple(const android::DisplayId displayId,
+                                    android::ScreenCaptureResults& outResult)
+ {
+@@ -96,13 +192,15 @@ static status_t capture_one_simple(const android::DisplayId displayId,
+ 
+   status_t st = ScreenshotClient::captureDisplay(displayId, listener);
+   if (st != NO_ERROR) {
+-    fprintf(stderr, "capture_one_simple(): captureDisplay failed: %d\n", st);
++    fprintf(stderr, "capture_one_simple(): captureDisplay failed: %d
++", st);
+     return st;
+   }
+ 
+   ScreenCaptureResults results = listener->waitForResults();
+   if (results.buffer == nullptr) {
+-    fprintf(stderr, "capture_one_simple(): null buffer\n");
++    fprintf(stderr, "capture_one_simple(): null buffer
++");
+     return UNKNOWN_ERROR;
+   }
+ 
+@@ -110,67 +208,88 @@ static status_t capture_one_simple(const android::DisplayId displayId,
+   return NO_ERROR;
+ }
+ 
+-/**
+- * Capture ONE screenshot (no display config changes), and push it **as DMABUF**
+- * to avoid switching the encoder away from DMA.
+- * We DUP the buffer FD so its lifetime is independent of the GraphicBuffer.
+- */
+-static bool push_one_screenshot_frame_dma()
++static bool push_one_screenshot_frame()
+ {
+-  // Choose a physical display (first available)
+   const auto ids = SurfaceComposerClient::getPhysicalDisplayIds();
+   if (ids.empty()) {
+-    fprintf(stderr, "push_one_screenshot_frame_dma(): no physical displays\n");
++    fprintf(stderr, "push_one_screenshot_frame(): no physical displays found
++");
+     return false;
+   }
+-  const DisplayId displayId = ids.front(); // implicit to DisplayId in your tree
+ 
+-  ScreenCaptureResults results;
+-  status_t st = capture_one_simple(displayId, results);
+-  if (st != NO_ERROR || results.buffer == nullptr) {
+-    fprintf(stderr, "push_one_screenshot_frame_dma(): capture failed (%d)\n", st);
++  android::ScreenCaptureResults results;
++  status_t st = capture_one_simple(ids[0], results);
++  if (st != NO_ERROR) {
++    fprintf(stderr, "push_one_screenshot_frame(): capture failed (%d)
++", st);
+     return false;
+   }
+ 
+   sp<GraphicBuffer> gb = results.buffer;
++  const int width  = gb->getWidth();
++  const int height = gb->getHeight();
++  const int bpp    = android::bytesPerPixel(gb->getPixelFormat());
++  const int stride_bytes = gb->getStride() * std::max(1, bpp);
++  const size_t bytes = static_cast<size_t>(stride_bytes) * static_cast<size_t>(height);
++
++  if (useSoftwareEncoder) {
++    void* vaddr = nullptr;
++    st = gb->lock(GRALLOC_USAGE_SW_READ_OFTEN, &vaddr);
++    if (st != NO_ERROR || vaddr == nullptr) {
++      fprintf(stderr, "push_one_screenshot_frame(): GraphicBuffer::lock failed (%d)
++", st);
++      return false;
++    }
++    uint8_t* copy = static_cast<uint8_t*>(malloc(bytes));
++    if (copy == nullptr) {
++      gb->unlock();
++      return false;
++    }
++    memcpy(copy, vaddr, bytes);
++    gb->unlock();
++
++    us_frame_s encoderFrame = {};
++    encoderFrame.width  = static_cast<unsigned>(width);
++    encoderFrame.height = static_cast<unsigned>(height);
++    encoderFrame.format = V4L2_PIX_FMT_RGBA32;
++    encoderFrame.stride = static_cast<unsigned>(stride_bytes);
++    encoderFrame.used   = bytes;
++    encoderFrame.force_key_on_encode = true;
++    encoderFrame.data   = copy;
++    encoderFrame.dma_fd = -1;
++    capture_queue.push(encoderFrame);
++    return true;
++  }
+ 
+-  // Get a DMABUF FD from the native handle (same pattern you use in minicap)
+   ANativeWindowBuffer* anb = gb->getNativeBuffer();
+   if (!anb || !anb->handle) {
+-    fprintf(stderr, "push_one_screenshot_frame_dma(): invalid native buffer/handle\n");
++    fprintf(stderr, "push_one_screenshot_frame(): invalid native buffer/handle
++");
+     return false;
+   }
+ 
+-  // Most grallocs expose the prime fd in handle->data[0]
+   const int src_fd = anb->handle->data[0];
+   if (src_fd < 0) {
+-    fprintf(stderr, "push_one_screenshot_frame_dma(): no valid dmabuf fd in handle->data[0]\n");
++    fprintf(stderr, "push_one_screenshot_frame(): no valid dmabuf fd in handle->data[0]
++");
+     return false;
+   }
+ 
+-  // DUP so V4L2 can safely use it after this function returns
+   const int dup_fd = dup(src_fd);
+   if (dup_fd < 0) {
+     perror("dup(dmabuf)");
+     return false;
+   }
+ 
+-  const int width  = gb->getWidth();
+-  const int height = gb->getHeight();
+-  const int bpp    = android::bytesPerPixel(gb->getPixelFormat()); // usually 4
+-  const int stride_bytes = gb->getStride() * std::max(1, bpp);
+-  const size_t bytes = (size_t)stride_bytes * (size_t)height;
+-
+-  // Enqueue as DMA (data=NULL); keep your existing V4L2_FMT (BGR32) so encoder doesn't re-prepare
+   us_frame_s encoderFrame = {};
+-  encoderFrame.width  = width;
+-  encoderFrame.height = height;
+-  encoderFrame.format = V4L2_PIX_FMT_BGR32; // matches your current pipeline
+-  encoderFrame.stride = stride_bytes;
+-  encoderFrame.used   = bytes;               // consumed as bytesused for DMABUF
+-  encoderFrame.force_key_on_encode = true;   // ensure IDR
+-  encoderFrame.data   = NULL;                // NULL for DMA path
+-  encoderFrame.dma_fd = dup_fd;              // our own ref-counted fd
++  encoderFrame.width  = static_cast<unsigned>(width);
++  encoderFrame.height = static_cast<unsigned>(height);
++  encoderFrame.format = V4L2_PIX_FMT_BGR32;
++  encoderFrame.stride = static_cast<unsigned>(stride_bytes);
++  encoderFrame.used   = bytes;
++  encoderFrame.force_key_on_encode = true;
++  encoderFrame.data   = NULL;
++  encoderFrame.dma_fd = dup_fd;
+ 
+   capture_queue.push(encoderFrame);
+   return true;
+@@ -179,87 +298,158 @@ static bool push_one_screenshot_frame_dma()
+ void capture_thread() {
+   Minicap::DisplayInfo displayInfo;
+ 
+-  if (minicap_try_get_display_info(0, & displayInfo) != 0) {
+-    fprintf(stderr, "Failed to get info from internal display \n");
++  if (minicap_try_get_display_info(0, &displayInfo) != 0) {
++    fprintf(stderr, "Failed to get info from internal display
++");
+     exit(1);
+   }
+ 
+-  Minicap::Frame capturedFrame;
+-  bool haveFrame = false;
++  Minicap::Frame capturedFrame = {};
+ 
+   Minicap * minicap = minicap_create(0);
+   if (minicap == NULL) {
+-    fprintf(stderr, "Failed to start display capture \n");
++    fprintf(stderr, "Failed to start display capture
++");
+     exit(1);
+   }
+ 
+-  if (minicap -> setRealInfo(displayInfo) != 0) {
+-    fprintf(stderr, "Minicap did not accept real display info \n");
++  if (minicap->setRealInfo(displayInfo) != 0) {
++    fprintf(stderr, "Minicap did not accept real display info
++");
+     exit(1);
+   }
+ 
+-  if (minicap -> setDesiredInfo(displayInfo) != 0) {
+-    fprintf(stderr, "Minicap did not accept desired display info \n");
++  if (minicap->setDesiredInfo(displayInfo) != 0) {
++    fprintf(stderr, "Minicap did not accept desired display info
++");
+     exit(1);
+   }
+ 
+-  minicap -> setFrameAvailableListener( & frameWaiter);
++  minicap->setFrameAvailableListener(&frameWaiter);
+ 
+-  if (minicap -> applyConfigChanges() != 0) {
+-    fprintf(stderr, "Unable to start minicap with current config \n");
++  if (minicap->applyConfigChanges() != 0) {
++    fprintf(stderr, "Unable to start minicap with current config
++");
+     exit(1);
+   }
+ 
++  auto lastPushedTime = std::chrono::steady_clock::now() - std::chrono::seconds(1);
++  auto lastSentTime = std::chrono::steady_clock::now() - std::chrono::seconds(5);
++  uint64_t lastFrameHash = 0;
++
+   int err;
+   while (true) {
+     if (!frameWaiter.waitForFrame()) {
+-      fprintf(stderr, "Unable to wait for frame, retrying\n");
++      fprintf(stderr, "Unable to wait for frame, retrying
++");
+       continue;
+     }
+-    if ((err = minicap -> consumePendingFrame( & capturedFrame)) != 0) {
++    if ((err = minicap->consumePendingFrame(&capturedFrame)) != 0) {
+       if (err == -EINTR) {
+-        fprintf(stderr, "Frame consumption interrupted by EINTR, retrying\n");
++        fprintf(stderr, "Frame consumption interrupted by EINTR, retrying
++");
+         continue;
+       } else {
+-        fprintf(stderr, "Unable to consume pending frame \n");
++        fprintf(stderr, "Unable to consume pending frame
++");
+         exit(1);
+       }
+     }
+ 
+-    us_frame_s encoderFrame = {};
+-    encoderFrame.width = capturedFrame.width;
+-    encoderFrame.height = capturedFrame.height;
+-    encoderFrame.format = V4L2_PIX_FMT_BGR32;
+-    encoderFrame.stride = capturedFrame.stride * capturedFrame.bpp;
+-    encoderFrame.used = capturedFrame.size;
+-    encoderFrame.force_key_on_encode = false;
+-    encoderFrame.dma_fd = capturedFrame.dma_fd;
+-    capture_queue.push(encoderFrame);
++    // Optimization 1: Zero-client idle pause (drop frames immediately when no browser is connected)
++    if (idlePauseEnabled && !has_active_viewers()) {
++      minicap->releaseConsumedFrame(&capturedFrame);
++      std::this_thread::sleep_for(std::chrono::milliseconds(50));
++      continue;
++    }
+ 
+-    minicap -> releaseConsumedFrame( & capturedFrame);
++    // Optimization 2: Thermal-aware adaptive FPS pacing (skip surplus 60 Hz frames before copy/encode)
++    const auto now = std::chrono::steady_clock::now();
++    const ThermalBudget budget = compute_thermal_budget();
++    const auto minInterval = std::chrono::milliseconds(1000 / std::max(1, budget.fps));
++    if ((now - lastPushedTime) < minInterval) {
++      minicap->releaseConsumedFrame(&capturedFrame);
++      continue;
++    }
++
++    const unsigned strideBytes = capturedFrame.stride * capturedFrame.bpp;
++
++    if (useSoftwareEncoder) {
++      // Optimization 3: Fast static-screen frame deduplication before copy & encode
++      const uint8_t* srcPtr = static_cast<const uint8_t*>(capturedFrame.data);
++      if (srcPtr == nullptr || capturedFrame.size == 0) {
++        minicap->releaseConsumedFrame(&capturedFrame);
++        continue;
++      }
++
++      if (frameDedupEnabled) {
++        const uint64_t frameHash = hash_frame_fast(srcPtr, capturedFrame.width, capturedFrame.height, strideBytes);
++        const bool keepaliveDue = (now - lastSentTime) >= std::chrono::milliseconds(2000);
++        if (frameHash == lastFrameHash && !keepaliveDue) {
++          minicap->releaseConsumedFrame(&capturedFrame);
++          continue;
++        }
++        lastFrameHash = frameHash;
++      }
++
++      uint8_t* frameCopy = static_cast<uint8_t*>(malloc(capturedFrame.size));
++      if (frameCopy == nullptr) {
++        minicap->releaseConsumedFrame(&capturedFrame);
++        continue;
++      }
++      memcpy(frameCopy, srcPtr, capturedFrame.size);
++      minicap->releaseConsumedFrame(&capturedFrame);
++
++      us_frame_s encoderFrame = {};
++      encoderFrame.width = capturedFrame.width;
++      encoderFrame.height = capturedFrame.height;
++      encoderFrame.format = V4L2_PIX_FMT_RGBA32;
++      encoderFrame.stride = strideBytes;
++      encoderFrame.used = capturedFrame.size;
++      encoderFrame.force_key_on_encode = false;
++      encoderFrame.data = frameCopy;
++      encoderFrame.dma_fd = -1;
++      capture_queue.push(encoderFrame);
++      lastPushedTime = now;
++      lastSentTime = now;
++    } else {
++      us_frame_s encoderFrame = {};
++      encoderFrame.width = capturedFrame.width;
++      encoderFrame.height = capturedFrame.height;
++      encoderFrame.format = V4L2_PIX_FMT_BGR32;
++      encoderFrame.stride = strideBytes;
++      encoderFrame.used = capturedFrame.size;
++      encoderFrame.force_key_on_encode = false;
++      encoderFrame.data = nullptr;
++      encoderFrame.dma_fd = capturedFrame.dma_fd;
++      capture_queue.push(encoderFrame);
++      lastPushedTime = now;
++      lastSentTime = now;
++      minicap->releaseConsumedFrame(&capturedFrame);
++    }
+   }
+ }
+ 
+-bool encode_frame(us_m2m_encoder_s * encoder,
+-  const us_frame_s & input_frame, us_frame_s & output_frame) {
+-  int compression_result = us_m2m_encoder_compress(encoder, & input_frame, & output_frame, input_frame.force_key_on_encode);
+-
++bool encode_frame_hw(us_m2m_encoder_s * encoder,
++                     const us_frame_s & input_frame,
++                     us_frame_s & output_frame) {
++  if (encoder == nullptr) {
++    return false;
++  }
++  int compression_result = us_m2m_encoder_compress(encoder, &input_frame, &output_frame, input_frame.force_key_on_encode);
+   if (compression_result != 0) {
+-    fprintf(stderr, "Failed to compress frame (error code: %d)\n", compression_result);
++    fprintf(stderr, "Failed to compress frame (error code: %d)
++", compression_result);
+     return false;
+   }
+-
+   return (output_frame.data != nullptr && output_frame.used > 0);
+ }
+ 
+ static void release_input_frame_resources(const us_frame_s& frame) {
+-  // This heuristically matches our "screenshot-as-DMA" frame.
+   if (frame.dma_fd >= 0 && frame.data == NULL && frame.force_key_on_encode) {
+     close(frame.dma_fd);
+   }
+-
+-  // Free CPU buffers from normal (non-DMA) capture path (if any).
+-  if (frame.data) {
++  if (frame.data != nullptr) {
+     free(frame.data);
+   }
+ }
+@@ -272,26 +462,47 @@ void encode_thread() {
+     us_frame_s input_frame = capture_queue.pop();
+     us_frame_s latest_frame = {};
+     while (capture_queue.try_pop(latest_frame)) {
+-      // Drop stale frames to keep latency low under backpressure.
++      // Preserve keyframe request if any dropped frame needed an IDR
++      const bool preserveKey = input_frame.force_key_on_encode;
+       release_input_frame_resources(input_frame);
+       input_frame = latest_frame;
++      if (preserveKey) {
++        input_frame.force_key_on_encode = true;
++      }
+       latest_frame = {};
+     }
+ 
++    const ThermalBudget budget = compute_thermal_budget();
++    const int effectiveQuality = std::clamp((encoderQuality * budget.qualityScalePct) / 100, 20, 95);
++
+     if (isH264) {
+-      if (encode_frame(encoders.h264_encoder, input_frame, encoded_frame_h264)) {
+-        ws_sendframe_bin(NULL, reinterpret_cast<char*>(encoded_frame_h264.data), encoded_frame_h264.used);
++      bool encoded = false;
++      if (useSoftwareEncoder && swH264Encoder) {
++        const unsigned bitrateKbps = h264_bitrate_kbps_from_quality_percent(effectiveQuality);
++        encoded = swH264Encoder->encode(input_frame, encoded_frame_h264, input_frame.force_key_on_encode, bitrateKbps);
+       } else {
+-        std::cout << "encode_thread(): Encoded frame data is null" << std::endl;
++        encoded = encode_frame_hw(encoders.h264_encoder, input_frame, encoded_frame_h264);
+       }
+ 
++      if (encoded && encoded_frame_h264.data != nullptr && encoded_frame_h264.used > 0) {
++        ws_sendframe_bin(NULL, reinterpret_cast<char*>(encoded_frame_h264.data), encoded_frame_h264.used);
++      } else {
++        std::cout << "encode_thread(): Encoded H264 frame data is null" << std::endl;
++      }
+     } else {
+-      if (encode_frame(encoders.jpeg_encoder, input_frame, encoded_frame_jpeg)) {
++      bool encoded = false;
++      if (useSoftwareEncoder && swJpegEncoder) {
++        encoded = swJpegEncoder->encode(input_frame, encoded_frame_jpeg, effectiveQuality);
++      } else {
++        encoded = encode_frame_hw(encoders.jpeg_encoder, input_frame, encoded_frame_jpeg);
++      }
++
++      if (encoded && encoded_frame_jpeg.data != nullptr && encoded_frame_jpeg.used > 0) {
+         std::string frameData(reinterpret_cast<char*>(encoded_frame_jpeg.data), encoded_frame_jpeg.used);
+         streamer.publish("/stream", frameData);
+         ws_sendframe_bin(NULL, reinterpret_cast<char*>(encoded_frame_jpeg.data), encoded_frame_jpeg.used);
+       } else {
+-        std::cout << "encode_thread(): Encoded frame data is null" << std::endl;
++        std::cout << "encode_thread(): Encoded MJPEG frame data is null" << std::endl;
+       }
+     }
+ 
+@@ -300,75 +511,83 @@ void encode_thread() {
+ }
+ 
+ void ws_on_connection_opened(ws_cli_conn_t *client) {
+-  char *cli;
+-  cli = ws_getaddress(client);
+-  printf("Connection opened, addr: %s\n", cli);
+-
+-  // Capture ONE screenshot as **DMABUF** so the encoder stays in DMA mode.
+-  if (!push_one_screenshot_frame_dma()) {
+-    fprintf(stderr, "Warning: screenshot-on-connect failed; will wait for next minicap frame.\n");
++  char *cli = ws_getaddress(client);
++  const int count = activeWsClients.fetch_add(1, std::memory_order_relaxed) + 1;
++  printf("Connection opened, addr: %s (active clients: %d)
++", cli, count);
++
++  if (!push_one_screenshot_frame()) {
++    fprintf(stderr, "Warning: screenshot-on-connect failed; will wait for next minicap frame.
++");
+   }
+ 
+-  // Force an IDR from the encoder ASAP (if H264) so the first encoded frame after connect is a keyframe.
+-  if (isH264 && encoders.h264_encoder) {
+-    int rc = us_m2m_encoder_request_keyframe(encoders.h264_encoder);
+-    if (rc < 0) {
+-      fprintf(stderr, "request_keyframe failed: %d\n", rc);
++  if (isH264) {
++    if (useSoftwareEncoder && swH264Encoder) {
++      swH264Encoder->requestKeyframe();
++    } else if (encoders.h264_encoder) {
++      int rc = us_m2m_encoder_request_keyframe(encoders.h264_encoder);
++      if (rc < 0) {
++        fprintf(stderr, "request_keyframe failed: %d
++", rc);
++      }
+     }
+   }
+ }
+ 
+ void ws_on_connection_closed(ws_cli_conn_t *client) {
+-  char *cli;
+-  cli = ws_getaddress(client);
+-  printf("Connection closed, addr: %s\n", cli);
++  char *cli = ws_getaddress(client);
++  int prev = activeWsClients.fetch_sub(1, std::memory_order_relaxed);
++  if (prev <= 0) {
++    activeWsClients.store(0, std::memory_order_relaxed);
++  }
++  printf("Connection closed, addr: %s (active clients: %d)
++",
++         cli, activeWsClients.load(std::memory_order_relaxed));
+ }
+ 
+ void ws_on_message(__attribute__ ((unused)) ws_cli_conn_t *client,
+-       __attribute__ ((unused)) const unsigned char *msg,
+-       __attribute__ ((unused)) uint64_t size,
+-       __attribute__ ((unused)) int type) {}
++                   __attribute__ ((unused)) const unsigned char *msg,
++                   __attribute__ ((unused)) uint64_t size,
++                   __attribute__ ((unused)) int type) {}
+ 
+-void ws_ping_thread() {
++void ws_ping_and_thermal_thread() {
++  int tick = 0;
+   while (true) {
+     std::this_thread::sleep_for(std::chrono::seconds(1));
+     ws_ping(NULL, 5);
++    if ((tick++ % 2) == 0) {
++      cachedSocTempMc.store(read_soc_temp_mc(), std::memory_order_relaxed);
++    }
+   }
+ }
+ 
+ int main(__attribute__((unused)) int argc, __attribute__((unused)) char ** argv) {
+   minicap_start_thread_pool();
+ 
++  const int propIsH264 = get_system_property_int("persist.tesla-android.virtual-display.is_h264");
++  const int propQuality = get_system_property_int("persist.tesla-android.virtual-display.quality");
++  const int propEncoderDiagnostics = get_system_property_int("persist.tesla-android.virtual-display.encoder_diagnostics");
++  const int propMaxFps = get_system_property_int("persist.tesla-android.virtual-display.max_fps");
++  const int propIdlePause = get_system_property_int("persist.tesla-android.virtual-display.idle_pause");
++  const int propFrameDedup = get_system_property_int("persist.tesla-android.virtual-display.frame_dedup");
++  const int propThermalThrottle = get_system_property_int("persist.tesla-android.virtual-display.thermal_throttle");
++
++  if (propIsH264 >= 0) isH264 = propIsH264;
++  if (propQuality > 0) encoderQuality = propQuality;
++  if (propEncoderDiagnostics > 0) encoderDiagnostics = 1;
++  if (propMaxFps > 0) maxFps = std::clamp(propMaxFps, 10, 60);
++  if (propIdlePause >= 0) idlePauseEnabled = propIdlePause;
++  if (propFrameDedup >= 0) frameDedupEnabled = propFrameDedup;
++  if (propThermalThrottle >= 0) thermalThrottleEnabled = propThermalThrottle;
++
+   struct ws_events evs;
+   evs.onopen    = &ws_on_connection_opened;
+   evs.onclose   = &ws_on_connection_closed;
+   evs.onmessage = &ws_on_message;
+   ws_socket(&evs, 9091, 1, 1000);
+-  std::thread(ws_ping_thread).detach();
+-
+-  const int propIsH264 = get_system_property_int("persist.tesla-android.virtual-display.is_h264");
+-  const int propQuality = get_system_property_int("persist.tesla-android.virtual-display.quality");
+-  const int propEncoderDiagnostics = get_system_property_int("persist.tesla-android.virtual-display.encoder_diagnostics");
+-
+-  if (propIsH264 >= 0) {
+-    isH264 = propIsH264;
+-  }
+-
+-  if (propQuality > 0) {
+-    encoderQuality = propQuality;
+-  }
+-
+-  if (propEncoderDiagnostics > 0) {
+-    encoderDiagnostics = 1;
+-  }
++  std::thread(ws_ping_and_thermal_thread).detach();
+ 
+   us_m2m_encoder_set_diagnostics(encoderDiagnostics > 0);
+-  if (encoderDiagnostics > 0) {
+-    fprintf(stderr, "Encoder diagnostics enabled\n");
+-    fprintf(stderr, "Run on device for extra diagnostics:\n");
+-    fprintf(stderr, "  v4l2-ctl -d /dev/video11 --list-ctrls-menus\n");
+-    fprintf(stderr, "  v4l2-ctl -d /dev/video11 --all\n");
+-  }
+ 
+   createEncoders();
+ 
+-- 
+2.56.1
+

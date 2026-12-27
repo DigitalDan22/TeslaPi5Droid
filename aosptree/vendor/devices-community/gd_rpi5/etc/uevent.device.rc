@@ -1,0 +1,19 @@
+# Bluetooth
+/dev/rfkill                                                                  0660   bluetooth  bluetooth
+
+# DMA heap (CMA for VideoCore VII / V3D & HEVC decoder)
+/dev/dma_heap/linux,cma                                                      0666   system     graphics
+
+# CEC
+/dev/cec0                                                                    0660   system     graphics
+/dev/cec1                                                                    0660   system     graphics
+
+# V4L2 / BCM2712 HEVC Stateless Decoder (FFmpeg Request API)
+/dev/media*                                                                  0660   media      media
+/dev/video19                                                                 0660   media      media
+
+# Pi 5 Built-in RTC
+/dev/rtc0                                                                    0640   system     system
+
+# Pi 5 USB-C OTG UDC (BCM2712 DWC2 at 0x1000480000)
+/sys/class/udc/1000480000.usb  current_speed                                 0664   system     system

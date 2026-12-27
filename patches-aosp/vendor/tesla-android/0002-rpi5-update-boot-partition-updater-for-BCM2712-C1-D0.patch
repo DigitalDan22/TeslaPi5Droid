@@ -1,0 +1,45 @@
+From 85e840d0a65ddad19d8b485c0077a4a94c21f3b6 Mon Sep 17 00:00:00 2001
+From: Tesla Android Pi 5 Maintainer <maintainer@tesla-android-rpi5.local>
+Date: Sun, 27 Dec 2026 17:51:19 +0000
+Subject: [PATCH 2/2] rpi5: update boot partition updater for BCM2712 C1/D0
+ DTBs and overlays
+
+---
+ services/updateBootFiles/updateBootFiles.sh | 18 ++++++------------
+ 1 file changed, 6 insertions(+), 12 deletions(-)
+
+diff --git a/services/updateBootFiles/updateBootFiles.sh b/services/updateBootFiles/updateBootFiles.sh
+index 485515d..8db430d 100644
+--- a/services/updateBootFiles/updateBootFiles.sh
++++ b/services/updateBootFiles/updateBootFiles.sh
+@@ -1,21 +1,15 @@
+ #!/system/bin/sh
+ 
+ bootFilesVersion=$(getprop persist.tesla_android.bootFilesVersion)
+-echo ${bootFilesVersion}
+-if [ "${bootFilesVersion}" != "2026.22.1" ]; then
++echo "${bootFilesVersion}"
++if [ "${bootFilesVersion}" != "2026.22.1-rpi5" ]; then
+    mount /dev/block/by-name/bootloader /data/vendor/tesla-android/bootFiles
+    rm -rf /data/vendor/tesla-android/bootFiles/overlays
+    mkdir -p /data/vendor/tesla-android/bootFiles/overlays
+    cp -r /vendor_dlkm/boot/overlays /data/vendor/tesla-android/bootFiles
+-   cp /vendor_dlkm/boot/bootcode.bin /data/vendor/tesla-android/bootFiles/bootcode.bin
+-   cp /vendor_dlkm/boot/start_x.elf /data/vendor/tesla-android/bootFiles/start_x.elf
+-   cp /vendor_dlkm/boot/start4x.elf /data/vendor/tesla-android/bootFiles/start4x.elf
+-   cp /vendor_dlkm/boot/fixup_x.dat /data/vendor/tesla-android/bootFiles/fixup_x.dat
+-   cp /vendor_dlkm/boot/fixup4x.dat /data/vendor/tesla-android/bootFiles/fixup4x.dat
+-   cp /vendor_dlkm/boot/bcm2711-rpi-4-b.dtb /data/vendor/tesla-android/bootFiles/bcm2711-rpi-4-b.dtb
+-   cp /vendor_dlkm/boot/bcm2711-rpi-400.dtb /data/vendor/tesla-android/bootFiles/bcm2711-rpi-400.dtb
+-   cp /vendor_dlkm/boot/bcm2711-rpi-cm4.dtb /data/vendor/tesla-android/bootFiles/bcm2711-rpi-cm4.dtb
+-   cp /vendor_dlkm/boot/config.txt /data/vendor/tesla-android/bootFiles/config.txt
+-   setprop persist.tesla_android.bootFilesVersion "2026.22.1"
++   cp -f /vendor_dlkm/boot/bcm2712-rpi-5-b.dtb /data/vendor/tesla-android/bootFiles/bcm2712-rpi-5-b.dtb
++   cp -f /vendor_dlkm/boot/bcm2712d0-rpi-5-b.dtb /data/vendor/tesla-android/bootFiles/bcm2712d0-rpi-5-b.dtb
++   cp -f /vendor_dlkm/boot/config.txt /data/vendor/tesla-android/bootFiles/config.txt
++   setprop persist.tesla_android.bootFilesVersion "2026.22.1-rpi5"
+    sync
+ fi
+-- 
+2.56.1
+

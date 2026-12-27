@@ -40,6 +40,19 @@ done
 
 cd "${REPO_ROOT}"
 
+# 0. Verify Linux x86_64 host (AOSP 14 prebuilts require Linux x86_64)
+HOST_OS="$(uname -s)"
+HOST_ARCH="$(uname -m)"
+if [ "${HOST_OS}" != "Linux" ] || [ "${HOST_ARCH}" != "x86_64" ]; then
+    echo "ERROR: AOSP 14 builds require a Linux x86_64 host (detected: ${HOST_OS} ${HOST_ARCH})." >&2
+    echo "" >&2
+    echo "If you are on macOS, either:" >&2
+    echo "  1. Spin up a temporary Ubuntu 22.04/24.04 x86_64 cloud VM (16+ vCPU, 32+ GB RAM, 350 GB SSD)" >&2
+    echo "     and run: ./scripts/build_imager_image.sh --install-deps" >&2
+    echo "  2. Or run inside a Linux x86_64 Docker container (Ubuntu 22.04) with 32+ GB RAM & 300+ GB disk." >&2
+    exit 1
+fi
+
 # 1. Host resource preflight check
 AVAIL_GB=$(df -BG "${REPO_ROOT}" | awk 'NR==2 {gsub(/G/,"",$4); print $4}')
 MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1024/1024}' /proc/meminfo)

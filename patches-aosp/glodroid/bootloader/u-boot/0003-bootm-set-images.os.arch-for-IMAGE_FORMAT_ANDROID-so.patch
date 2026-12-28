@@ -1,0 +1,25 @@
+From a19838ad3edc7ee4990e7b57efb8377406231491 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 20:46:01 +0000
+Subject: [PATCH] bootm: set images.os.arch for IMAGE_FORMAT_ANDROID so ARM64
+ booti_setup runs
+
+---
+ boot/bootm.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/boot/bootm.c b/boot/bootm.c
+index 3bce8586..c42f5772 100644
+--- a/boot/bootm.c
++++ b/boot/bootm.c
+@@ -397,6 +397,7 @@ static int bootm_find_os(const char *cmd_name, const char *addr_fit)
+ 			vendor_boot_img = map_sysmem(get_avendor_bootimg_addr(), 0);
+ 		}
+ 		images.os.type = IH_TYPE_KERNEL;
++		images.os.arch = IH_ARCH_DEFAULT;
+ 		images.os.comp = android_image_get_kcomp(boot_img, vendor_boot_img);
+ 		images.os.os = IH_OS_LINUX;
+ 		images.os.end = android_image_get_end(boot_img, vendor_boot_img);
+-- 
+2.43.0
+

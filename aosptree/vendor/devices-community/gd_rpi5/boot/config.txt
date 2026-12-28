@@ -15,7 +15,7 @@ uart_2ndstage=1
 
 # Graphics: VideoCore VII (V3D 7.1) + VC4 KMS
 dtoverlay=vc4-kms-v3d-pi5
-dtoverlay=cma,cma-512
+dtoverlay=cma,cma-320
 max_framebuffers=2
 
 # Headless KMS boot fallback (ensures SurfaceFlinger + virtual display initialize without HDMI)

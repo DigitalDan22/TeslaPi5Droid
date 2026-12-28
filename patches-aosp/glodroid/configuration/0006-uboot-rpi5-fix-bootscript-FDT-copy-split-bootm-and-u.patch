@@ -1,0 +1,98 @@
+From 9bbb1a98cb67dca8cf076f63deee20448904971a Mon Sep 17 00:00:00 2001
+From: Tesla Android Builder <builder@tesla-android.local>
+Date: Mon, 28 Dec 2026 19:14:06 +0000
+Subject: [PATCH] uboot/rpi5: fix bootscript FDT copy, split bootm, and ueventd
+ cpufreq paths
+
+---
+ common/base/ueventd.common.rc      |  4 ++--
+ platform/uboot/bootscript.cpp      | 13 +++++++++----
+ platform/uboot/platform_broadcom.h | 11 +++++++----
+ 3 files changed, 18 insertions(+), 10 deletions(-)
+
+diff --git a/common/base/ueventd.common.rc b/common/base/ueventd.common.rc
+index 7f71537..e83fa16 100644
+--- a/common/base/ueventd.common.rc
++++ b/common/base/ueventd.common.rc
+@@ -12,8 +12,8 @@ subsystem usbmisc
+ /sys/devices/platform*                        min_freq 0664    system       system
+ /sys/devices/platform*                        max_freq 0644    system       system
+ # Power HAL cpufreq
+-/sys/devices/system  *                scaling_min_freq 0664    system       system
+-/sys/devices/system  *                scaling_max_freq 0644    system       system
++/sys/devices/system/cpu/cpufreq/*     scaling_min_freq 0664    system       system
++/sys/devices/system/cpu/cpufreq/*     scaling_max_freq 0644    system       system
+ 
+ # USB Gadget HAL v1.2
+ /sys/class/udc*                          current_speed 0644    system       system
+diff --git a/platform/uboot/bootscript.cpp b/platform/uboot/bootscript.cpp
+index 25adb47..f1fd882 100644
+--- a/platform/uboot/bootscript.cpp
++++ b/platform/uboot/bootscript.cpp
+@@ -71,7 +71,7 @@ FUNC_BEGIN(enter_fastboot)
+ FUNC_END()
+ 
+ FUNC_BEGIN(bootcmd_bcb)
+- ab_select slot_name \$devtype \${devnum}#misc --no-dec || run enter_fastboot ;
++ bcb ab_select slot_name \$devtype \${devnum}#misc --no-dec || run enter_fastboot ;
+ 
+  bcb load \$devtype \$devnum misc ;
+  /* Handle $ adb reboot bootloader */
+@@ -84,7 +84,7 @@ FUNC_BEGIN(bootcmd_bcb)
+  if test STRESC(\${androidrecovery}) != STRESC(true);
+  then
+   /* ab_select is used as counter of failed boot attempts. After 14 failed boot attempt fallback to fastboot. */
+-  ab_select slot_name \$devtype \${devnum}#misc || run enter_fastboot ;
++  bcb ab_select slot_name \$devtype \${devnum}#misc || run enter_fastboot ;
+  fi;
+ 
+  FEXTENV(bootargs, " androidboot.slot_suffix=_\$slot_name") ;
+@@ -152,7 +152,12 @@ FUNC_BEGIN(bootcmd_start)
+  fdt apply \$dtboaddr &&
+  FEXTENV(bootargs, " androidboot.dtbo_idx=\${main_fdt_index},\${overlay_fdt_index}") ;
+  /* START KERNEL */
+- bootm \$loadaddr
++ bootm start \$loadaddr \$loadaddr \${dtbaddr} &&
++ bootm loados &&
++ bootm ramdisk &&
++ bootm fdt &&
++ bootm prep &&
++ bootm go
+  /* Should never get here */
+ FUNC_END()
+ 
+@@ -188,7 +193,7 @@ FUNC_BEGIN(rename_and_expand_userdata_placeholder)
+     echo "The userdata_placeholder partition has been renamed to userdata.";
+     echo "Expanding userdata partition to fill the entire drive...";
+     gpt read $devtype ${devnum} expanded_layout
+-    setexpr final_layout gsub "name=userdata,start=[^,]*,size=[^,]*,uuid" "name=userdata,start=[^,]*,size=-,uuid" ${expanded_layout}
++    setexpr final_layout gsub "name=userdata,start=[^,]*,size=[^,]*,uuid" "name=userdata,size=-,uuid" ${expanded_layout}
+     gpt write $devtype ${devnum} ${final_layout}
+     echo "The userdata partition has been expanded.";
+   fi;
+diff --git a/platform/uboot/platform_broadcom.h b/platform/uboot/platform_broadcom.h
+index 47ac323..5e75542 100644
+--- a/platform/uboot/platform_broadcom.h
++++ b/platform/uboot/platform_broadcom.h
+@@ -1,11 +1,14 @@
+ #pragma once
+ 
+ #define PLATFORM_SETUP_ENV() \
+- setenv dtbaddr 0x1fa00000;   \
++ setenv dtbaddr 0x05600000;   \
+  setenv loadaddr 0x10008000;  \
+- setenv vloadaddr 0x13008000; \
+- setenv dtboaddr 0x12008000;  \
++ setenv vloadaddr 0x15008000; \
++ setenv dtboaddr 0x18008000;  \
+ 
+-/* raspberrypi vc bootloader prepare fdt based on many factors. Use this fdt instead of dtb compiled by the kernel */
++/* raspberrypi vc bootloader prepares fdt; copy with exact totalsize to dtbaddr before overlays */
+ #define PLATFORM_HANDLE_FDT() \
+  fdt addr \${fdt_addr} &&     \
++ fdt header get fdt_size totalsize && \
++ fdt move \${fdt_addr} \${dtbaddr} \${fdt_size} && \
++ fdt addr \${dtbaddr} &&      \
+-- 
+2.43.0
+

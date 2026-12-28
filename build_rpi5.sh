@@ -6,8 +6,7 @@ echo "Building Tesla Android for Raspberry Pi 5 (SD + NVMe, Active Cooling)"
 pushd aosptree
 . build/envsetup.sh
 lunch tesla_android_rpi5-userdebug
-make images -k || make images -j1
-make sdcard
+make images sdcard -k || make images sdcard -j1
 make otapackage
 popd
 

@@ -1,0 +1,38 @@
+From 3c6647a14f86edf0e16e46635daae702becac56f Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 20:45:52 +0000
+Subject: [PATCH] rpi5: disable prebuilt ih8sn to prevent init SIGSEGV on long
+ fingerprint
+
+---
+ vendor.mk | 14 +++++++-------
+ 1 file changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/vendor.mk b/vendor.mk
+index 5ca161a..d801089 100755
+--- a/vendor.mk
++++ b/vendor.mk
+@@ -154,13 +154,13 @@ PRODUCT_PACKAGES += \
+ 
+ ################################################################################
+ 
+-# ih8sn
+-
+-PRODUCT_COPY_FILES += \
+-    $(LOCAL_PATH)/services/ih8sn/addon.d/60-ih8sn.sh:$(TARGET_COPY_OUT_SYSTEM)/addon.d/60-ih8sn.sh \
+-    $(LOCAL_PATH)/services/ih8sn/bin/ih8sn:$(TARGET_COPY_OUT_SYSTEM)/bin/ih8sn \
+-    $(LOCAL_PATH)/services/ih8sn/etc/init/ih8sn.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/ih8sn.rc \
+-    $(LOCAL_PATH)/services/ih8sn/etc/ih8sn.conf:$(TARGET_COPY_OUT_SYSTEM)/etc/ih8sn.conf \
++# ih8sn (disabled on RPi5: prebuilt binary corrupts Android 14 kLongFlag properties
++# when ro.build.fingerprint exceeds 91 bytes, causing /system/bin/init SIGSEGV)
++# PRODUCT_COPY_FILES += \
++#     $(LOCAL_PATH)/services/ih8sn/addon.d/60-ih8sn.sh:$(TARGET_COPY_OUT_SYSTEM)/addon.d/60-ih8sn.sh \
++#     $(LOCAL_PATH)/services/ih8sn/bin/ih8sn:$(TARGET_COPY_OUT_SYSTEM)/bin/ih8sn \
++#     $(LOCAL_PATH)/services/ih8sn/etc/init/ih8sn.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/ih8sn.rc \
++#     $(LOCAL_PATH)/services/ih8sn/etc/ih8sn.conf:$(TARGET_COPY_OUT_SYSTEM)/etc/ih8sn.conf \
+ 
+ ################################################################################
+ 
+-- 
+2.43.0
+

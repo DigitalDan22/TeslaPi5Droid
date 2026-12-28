@@ -164,6 +164,6 @@ This repository is an independent, Raspberry Pi 5-focused edition inspired by an
 
 ## Licensing & Disclaimer
 
-Tesla Android is published under the [GNU General Public License v3.0](LICENSE). Board-specific GloDroid/AOSP configurations follow Apache-2.0.
+TeslaPi5Droid is published under the [GNU General Public License v3.0](LICENSE) (derived from the GPLv3-licensed Tesla Android project). Board-specific GloDroid/AOSP configurations follow Apache-2.0.
 
 TeslaPi5Droid is an independent community project provided "as is" without warranties or guarantees. It is not affiliated with, endorsed by, or sponsored by Tesla, Inc., Google LLC, Raspberry Pi Ltd., or the official Tesla Android project.

@@ -1,0 +1,53 @@
+From 19b2a56a3a04ed28ca790a644c8534161eca2a6d Mon Sep 17 00:00:00 2001
+From: Tesla Android Builder <builder@tesla-android.local>
+Date: Mon, 28 Dec 2026 19:14:06 +0000
+Subject: [PATCH] uboot: use bcb ab_select and explicit fdt_addr in bootm for
+ U-Boot v2026.10
+
+---
+ platform/uboot/bootscript.cpp | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/platform/uboot/bootscript.cpp b/platform/uboot/bootscript.cpp
+index 25adb47..d8595b8 100644
+--- a/platform/uboot/bootscript.cpp
++++ b/platform/uboot/bootscript.cpp
+@@ -71,7 +71,7 @@ FUNC_BEGIN(enter_fastboot)
+ FUNC_END()
+ 
+ FUNC_BEGIN(bootcmd_bcb)
+- ab_select slot_name \$devtype \${devnum}#misc --no-dec || run enter_fastboot ;
++ bcb ab_select slot_name \$devtype \${devnum}#misc --no-dec || run enter_fastboot ;
+ 
+  bcb load \$devtype \$devnum misc ;
+  /* Handle $ adb reboot bootloader */
+@@ -84,7 +84,7 @@ FUNC_BEGIN(bootcmd_bcb)
+  if test STRESC(\${androidrecovery}) != STRESC(true);
+  then
+   /* ab_select is used as counter of failed boot attempts. After 14 failed boot attempt fallback to fastboot. */
+-  ab_select slot_name \$devtype \${devnum}#misc || run enter_fastboot ;
++  bcb ab_select slot_name \$devtype \${devnum}#misc || run enter_fastboot ;
+  fi;
+ 
+  FEXTENV(bootargs, " androidboot.slot_suffix=_\$slot_name") ;
+@@ -152,7 +152,7 @@ FUNC_BEGIN(bootcmd_start)
+  fdt apply \$dtboaddr &&
+  FEXTENV(bootargs, " androidboot.dtbo_idx=\${main_fdt_index},\${overlay_fdt_index}") ;
+  /* START KERNEL */
+- bootm \$loadaddr
++ bootm \$loadaddr \$loadaddr \${fdt_addr}
+  /* Should never get here */
+ FUNC_END()
+ 
+@@ -188,7 +188,7 @@ FUNC_BEGIN(rename_and_expand_userdata_placeholder)
+     echo "The userdata_placeholder partition has been renamed to userdata.";
+     echo "Expanding userdata partition to fill the entire drive...";
+     gpt read $devtype ${devnum} expanded_layout
+-    setexpr final_layout gsub "name=userdata,start=[^,]*,size=[^,]*,uuid" "name=userdata,start=[^,]*,size=-,uuid" ${expanded_layout}
++    setexpr final_layout gsub "name=userdata,start=[^,]*,size=[^,]*,uuid" "name=userdata,size=-,uuid" ${expanded_layout}
+     gpt write $devtype ${devnum} ${final_layout}
+     echo "The userdata partition has been expanded.";
+   fi;
+-- 
+2.43.0
+

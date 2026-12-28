@@ -1,0 +1,27 @@
+From fb249e273498741798494d6f1770908ddc6c4469 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 22:12:48 +0000
+Subject: [PATCH] wifi: auto-bind Pi 5 brcmfmac SDIO after /vendor firmware
+ mounts
+
+---
+ common/wifi/init.wifi.rc | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/common/wifi/init.wifi.rc b/common/wifi/init.wifi.rc
+index d0c277e..1b138e1 100644
+--- a/common/wifi/init.wifi.rc
++++ b/common/wifi/init.wifi.rc
+@@ -17,3 +17,9 @@ on zygote-start
+     mkdir /data/vendor/wifi 0771 wifi wifi
+     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
+     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
++
++on post-fs-data
++    # Built-in brcmfmac probes before /vendor is mounted on Pi 5; re-bind SDIO
++    # functions once /vendor/etc/firmware/brcm is available so wlan0 comes up.
++    write /sys/bus/sdio/drivers/brcmfmac/bind mmc1:0001:1
++    write /sys/bus/sdio/drivers/brcmfmac/bind mmc1:0001:2
+-- 
+2.43.0
+

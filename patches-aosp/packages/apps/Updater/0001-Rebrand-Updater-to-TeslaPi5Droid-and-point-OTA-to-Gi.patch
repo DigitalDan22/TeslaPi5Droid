@@ -1,0 +1,95 @@
+From dcc3352343ad9c3b066a0668925a1fdae1f6d27a Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 23:03:09 +0000
+Subject: [PATCH] Rebrand Updater to TeslaPi5Droid and point OTA to GitHub
+ Releases
+
+---
+ .../java/org/lineageos/updater/misc/Utils.java   |  5 +++++
+ app/src/main/res/values/strings.xml              | 16 ++++++++--------
+ 2 files changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/app/src/main/java/org/lineageos/updater/misc/Utils.java b/app/src/main/java/org/lineageos/updater/misc/Utils.java
+index 1cf2849..12e08ec 100644
+--- a/app/src/main/java/org/lineageos/updater/misc/Utils.java
++++ b/app/src/main/java/org/lineageos/updater/misc/Utils.java
+@@ -96,6 +96,11 @@ public class Utils {
+     }
+ 
+     public static boolean isCompatible(UpdateBaseInfo update) {
++        if (!SystemProperties.getBoolean(Constants.PROP_UPDATER_ALLOW_DOWNGRADING, false)
++                && update.getTimestamp() <= BuildInfoUtils.getBuildDateTimestamp()) {
++            Log.d(TAG, update.getName() + " is older than/equal to the current build");
++            return false;
++        }
+         return true;
+     }
+ 
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index cde086c..5e9bc8f 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -24,7 +24,7 @@
+ 
+     <!-- Directory where the downloads will be exported to.
+          The path is relative to the root of the external storage.-->
+-    <string name="export_path" translatable="false">TeslaAndroid updates/</string>
++    <string name="export_path" translatable="false">TeslaPi5Droid updates/</string>
+ 
+     <!--
+         Optional placeholders replaced at runtime:
+@@ -32,7 +32,7 @@
+           {type} - Build type
+           {incr} - Incremental version
+     -->
+-    <string name="updater_server_url" translatable="false">https://ota.teslaandroid.com/api/v1/{device}/{type}/{incr}</string>
++    <string name="updater_server_url" translatable="false">https://raw.githubusercontent.com/DigitalDan22/TeslaPi5Droid/main/ota/rpi5.json</string>
+ 
+     <string name="verification_failed_notification">Verification failed</string>
+     <string name="verifying_download_notification">Verifying update</string>
+@@ -75,7 +75,7 @@
+     <string name="menu_copy_url">Copy URL</string>
+     <string name="menu_export_update">Export update</string>
+     <string name="menu_show_changelog">Show changelog</string>
+-    <string name="menu_changelog_url" translatable="false">https://download.lineageos.org/<xliff:g id="device_name">%1$s</xliff:g>/changes</string>
++    <string name="menu_changelog_url" translatable="false">https://github.com/DigitalDan22/TeslaPi5Droid/releases</string>
+     <string name="menu_ab_perf_mode">Prioritize update process</string>
+     <string name="menu_update_recovery">Update recovery</string>
+     <string name="toast_forced_update_recovery">It is impossible to disable Recovery updates on this device.</string>
+@@ -90,12 +90,12 @@
+ 
+     <string name="snack_update_not_installable">This update can\'t be installed on top of the current build.</string>
+ 
+-    <string name="header_title_text">Tesla Android\n%1$s</string>
++    <string name="header_title_text">TeslaPi5Droid\n%1$s</string>
+     <string name="header_android_version">Android <xliff:g id="version" example="7.1.2">%1$s</xliff:g></string>
+     <string name="header_last_updates_check">Last checked: <xliff:g id="date" example="1 January 1970">%1$s</xliff:g> (<xliff:g id="time" example="01:23">%2$s</xliff:g>)</string>
+ 
+-    <string name="list_build_version">Tesla Android <xliff:g id="version" example="14.1">%1$s</xliff:g></string>
+-    <string name="list_build_version_date">Tesla Android <xliff:g id="version" example="14.1">%1$s</xliff:g> - <xliff:g id="date" example="July 11, 2017">%2$s</xliff:g></string>
++    <string name="list_build_version">TeslaPi5Droid <xliff:g id="version" example="14.1">%1$s</xliff:g></string>
++    <string name="list_build_version_date">TeslaPi5Droid <xliff:g id="version" example="14.1">%1$s</xliff:g> - <xliff:g id="date" example="July 11, 2017">%2$s</xliff:g></string>
+     <string name="list_download_progress_newer"><xliff:g id="filesize_without_unit" example="12.2">%1$s</xliff:g> of <xliff:g id="filesize_without_unit" example="310 MB">%2$s</xliff:g></string>
+     <string name="list_download_progress_eta_newer"><xliff:g id="filesize_without_unit" example="12.2">%1$s</xliff:g> of <xliff:g id="filesize_without_unit" example="310 MB">%2$s</xliff:g> (<xliff:g id="eta" example="3 minutes left">%3$s</xliff:g>)</string>
+     <string name="list_verifying_update">Verifying update</string>
+@@ -147,7 +147,7 @@
+ 
+     <string name="blocked_update_dialog_title">Update blocked</string>
+     <string name="blocked_update_dialog_message">This update cannot be installed using the updater app.  Please read <xliff:g id="info_url">%1$s</xliff:g> for more information.</string>
+-    <string name="blocked_update_info_url" translatable="false">http://wiki.lineageos.org/devices/<xliff:g id="device_name">%1$s</xliff:g>/upgrade</string>
++    <string name="blocked_update_info_url" translatable="false">https://github.com/DigitalDan22/TeslaPi5Droid/releases</string>
+ 
+     <string name="export_channel_title">Export completion</string>
+     <string name="new_updates_channel_title">New updates</string>
+@@ -155,7 +155,7 @@
+     <string name="update_failed_channel_title">Update failed</string>
+ 
+     <string name="info_dialog_title">Did you know?</string>
+-    <string name="info_dialog_message">Tesla Android updates are full installation packages. That means you can always install only the latest update, even if you skipped some in between!</string>
++    <string name="info_dialog_message">TeslaPi5Droid updates are full A/B installation packages hosted on GitHub Releases. Updates install in the background and activate on reboot.</string>
+     <string name="info_dialog_ok">Thanks for the info!</string>
+ 
+     <string name="local_update_import">Local update</string>
+-- 
+2.43.0
+

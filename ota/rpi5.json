@@ -1,0 +1,13 @@
+{
+  "response": [
+    {
+      "datetime": 1798499968,
+      "filename": "TeslaPi5Droid-v0.1.1-alpha-rpi5-ota.zip",
+      "id": "4039a992ad1696effab30a9f252b70b153d05d9f166f1886acdccb333e871119",
+      "romtype": "ALPHA",
+      "size": 761175161,
+      "url": "https://github.com/DigitalDan22/TeslaPi5Droid/releases/download/v0.1.1-alpha/TeslaPi5Droid-v0.1.1-alpha-rpi5-ota.zip",
+      "version": "0.1.1-alpha"
+    }
+  ]
+}

@@ -1,0 +1,102 @@
+From b3406e8a7074a56eac39e69e029236cbd1256df3 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 23:03:09 +0000
+Subject: [PATCH] rpi5: configure TeslaPi5Droid GitHub OTA Updater and public
+ signing key
+
+---
+ products/tesla_android_rpi5.mk |  2 +-
+ signing/ota.x509.pem           | 32 ++++++++++++++++++++++++++++++++
+ vendor.mk                      | 10 +++++-----
+ 3 files changed, 38 insertions(+), 6 deletions(-)
+ create mode 100644 signing/ota.x509.pem
+
+diff --git a/products/tesla_android_rpi5.mk b/products/tesla_android_rpi5.mk
+index 7e2160a..af265ac 100644
+--- a/products/tesla_android_rpi5.mk
++++ b/products/tesla_android_rpi5.mk
+@@ -15,6 +15,6 @@ PRODUCT_MANUFACTURER := RaspberryPiFoundation
+ 
+ PRODUCT_PROPERTY_OVERRIDES += \
+     ro.tesla-android.device=rpi5 \
+-    persist.tesla-android.updater.uri=https://ota.teslaandroid.com/api/v1/rpi5/release \
++    persist.tesla-android.updater.uri=https://raw.githubusercontent.com/DigitalDan22/TeslaPi5Droid/main/ota/rpi5.json \
+ 
+ GD_LCD_DENSITY = 200
+diff --git a/signing/ota.x509.pem b/signing/ota.x509.pem
+new file mode 100644
+index 0000000..d6f555f
+--- /dev/null
++++ b/signing/ota.x509.pem
+@@ -0,0 +1,32 @@
++-----BEGIN CERTIFICATE-----
++MIIFfTCCA2WgAwIBAgIUApNBgHK5xPys5zaa2RUoFqyBzrAwDQYJKoZIhvcNAQEL
++BQAwTTELMAkGA1UEBhMCR0IxFjAUBgNVBAoMDVRlc2xhUGk1RHJvaWQxJjAkBgNV
++BAMMHVRlc2xhUGk1RHJvaWQgT1RBIFJlbGVhc2UgS2V5MCAXDTI2MTIyODIzMDIy
++MFoYDzIwNTExMjIyMjMwMjIwWjBNMQswCQYDVQQGEwJHQjEWMBQGA1UECgwNVGVz
++bGFQaTVEcm9pZDEmMCQGA1UEAwwdVGVzbGFQaTVEcm9pZCBPVEEgUmVsZWFzZSBL
++ZXkwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQDUTsmaGffB7TDzRKbL
++cOel3Wsj61czxLnw76FzU3AUg4w0otqUUbkcbHvihoR0M2Z8GcpNhcuwuLrx4z3f
++jo1LgKtYi4hk/O9aMV3MZQO/wrdA9y0D8cW0Li9e8ig87+Kz6JfpBzkQcxB+pJGb
++GNL5zEYYRXCmR+tyaRwZzSxITEKs2CxKfyep1k9dsWQiN4+nfUkqELojI9y0ySz3
++iJ1Om0oboCsQxF9ofmsoKnUXd8Dyy2nt63zn8+OngkTz5leSAUpFRdpuCSmoTxQX
++1Qt/HsEGVKR8x6TgKNUalbL7KrIAJqrlsyHawjiBl70uhbIQfU7nGRlMw+sioAIN
++fHoGCfvqJP97H5WCx4kZwODraTm1fz9LT9EYLZfYlHWzpyeHPRofidZyLVQVCsPL
++LRD54IH5sDbIqrrUnCoXN6wZv0xJBYbay13Drskn9EY19wnkpHXl3AFpbQIa54/7
++YsEfDEMSGLuUbPXv1ObGfXvsZeMF21b4asYHYFreCf1kiOrk9XR8yw7O9TRodUm8
++yrb425V0znb57DiPtk4l11bzskt6FD6/a+BYUM7ZwzYemRj3MOegczQgamgA0USI
++Z9HU7XF06rRbMJnFJL8L1NuRFrFd0YLSeKIHXsIzQAhjs4uG7mKTw5ik61SmgiB6
++khesAge1hY6EH/m72rWCfJgw4wIDAQABo1MwUTAdBgNVHQ4EFgQUNRqQdIPKW6a9
++Jh2wZhYr5Y5G9WgwHwYDVR0jBBgwFoAUNRqQdIPKW6a9Jh2wZhYr5Y5G9WgwDwYD
++VR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAgEAWJBXPiZHP3jE511bp7eR
++DsiKvApn0hxTB9atJGIMegYg2Mw8c2VVsezFAQd/UfKwJZOTXo8Nv6gPvEYI9Dxu
++ogvYPmsr67jfl0r4qmfin9gvZlMDAyMV/ksuH5Rof9bH/hunQuwlVxI2f6UrGrC/
++X3ObPFsbFUZQ4QP3P88Oi0Owe5mVTh6+Dypsw3TOrSdMjc2z+FhEkmLGH5SnfA1y
++og3sFcveKQ7gkM2NoylUEOzQFPEQF9nJu8DSQFfNVKj8egIxn/AUFs5YvlW0JIMA
++fSHQ6T9MCEbidA2cP5m9m1BoD2fi8tCD2IVwa03NLFHA9AtjoJxjjvQ+EStaA7/B
++wemfJitL2dIlsRlAFztsoZqlxX84hscLrTk4T+WfYieljElcL+FR1/lhzW7pGM6C
++BcAweQlhc3ZO06LHmX1YBnPF7VE7bbloxS7uFGZRAKdmfcIVuNGxmsLXjQx9gXxL
++FyDbMlZEzFDAKgbKhfkf+d3LY1ZrJwCUHrtU+U63K7lss0F4SKGEasi0yjRvYnzl
++SxElcEPC1GZD/kN0XEy8llV9+SyEsHOCl0rcTBzYnT++JSv4XGcL1JhZbWrVVoS/
++NXYBwVXDUWZFDzbio/Q6LpbS/M5PHUYU+4IfpnzAXa8mUudr9MDN7b7+X96s0QUM
++s4sWSp9VEXdT3L6L/A0F0PI=
++-----END CERTIFICATE-----
+diff --git a/vendor.mk b/vendor.mk
+index d801089..8a017c3 100755
+--- a/vendor.mk
++++ b/vendor.mk
+@@ -3,18 +3,18 @@
+ # Version
+ 
+ PRODUCT_PROPERTY_OVERRIDES += \
+-    ro.tesla-android.build.version=2026.22.1 \
++    ro.tesla-android.build.version=0.1.1-alpha \
+ 
+ ################################################################################
+ 
+ # Flavor and signing
+ 
+ PRODUCT_PROPERTY_OVERRIDES += \
+-    persist.tesla-android.releasetype=RELEASE \
++    persist.tesla-android.releasetype=ALPHA \
+ 
+ #PRODUCT_DEFAULT_DEV_CERTIFICATE := $(LOCAL_PATH)/signing/releasekey
+-PRODUCT_OTA_PUBLIC_KEYS := $(LOCAL_PATH)/signing/platform
+-PRODUCT_EXTRA_RECOVERY_KEYS := $(LOCAL_PATH)/signing/platform
++PRODUCT_OTA_PUBLIC_KEYS := $(LOCAL_PATH)/signing/ota.x509.pem
++PRODUCT_EXTRA_RECOVERY_KEYS := $(LOCAL_PATH)/signing/ota
+ 
+ ################################################################################
+ 
+@@ -24,7 +24,7 @@ PRODUCT_PACKAGES += \
+     Updater \
+ 
+ PRODUCT_PROPERTY_OVERRIDES += \
+-    persist.tesla-android.updater.allow_downgrading=true \
++    persist.tesla-android.updater.allow_downgrading=false \
+ 
+ GD_SUPER_PARTITION_SIZE_MB := 7500
+ 
+-- 
+2.43.0
+

@@ -148,6 +148,17 @@ Build outputs:
 
 ---
 
+## Credits & Acknowledgments
+
+This repository is an independent, Raspberry Pi 5-focused edition inspired by and built upon the work of the following original authors and open-source projects:
+
+- **[Tesla Android](https://github.com/tesla-android/android-raspberry-pi)** by **Michał Gapiński** ([teslaandroid.com](https://teslaandroid.com)) — original project, architecture, virtual display/audio/touchscreen/GNSS services, and Flutter web frontend that inspired this work.
+- **[GloDroid](https://github.com/GloDroid)** by **Roman Stratiienko** and contributors — AOSP single-board computer bring-up framework, `aospext` cross-compilation infrastructure, and U-Boot/Mesa/FFmpeg integration.
+- **[Raspberry Vanilla](https://github.com/raspberry-vanilla)** by **KonstaT (KonstaKANG)** — Raspberry Pi 5 (BCM2712 + RP1) Android kernel, Mesa3D VideoCore VII (`v3d`/`vc4`), `libdrm`, and `drm_hwcomposer` (`BackendRpi5`) support.
+- **Upstream Open-Source Projects** — [Android Open Source Project (AOSP)](https://source.android.com/), Linux Kernel, [U-Boot](https://docs.u-boot.org/), [Raspberry Pi Firmware](https://github.com/raspberrypi/firmware), [Mesa3D](https://www.mesa3d.org/), [FFmpeg](https://ffmpeg.org/), [LineageOS](https://lineageos.org/) (`Jelly`), and [MindTheGapps](https://gitlab.com/MindTheGapps/vendor_gapps).
+
+---
+
 ## Licensing & Disclaimer
 
 Tesla Android is published under the [GNU General Public License v3.0](LICENSE). Board-specific GloDroid/AOSP configurations follow Apache-2.0.

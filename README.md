@@ -1,6 +1,9 @@
 # Tesla Android for Raspberry Pi 5
 
-[![License](https://img.shields.io/badge/license-GPL-blue)](https://opensource.org/licenses/gpl-3-0/)
+[![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)]() [![License](https://img.shields.io/badge/license-GPL-blue)](https://opensource.org/licenses/gpl-3-0/)
+
+> [!WARNING]
+> **Alpha Stage**: This project is in early **Alpha** development and active bring-up on Raspberry Pi 5 hardware. Expect breaking changes, unfinished features, and ongoing thermal/performance tuning — not yet recommended for daily production use.
 
 A dedicated, **Raspberry Pi 5-only** (BCM2712 + RP1) Android 14 (AOSP) ROM for Tesla Android, built with **dual microSD & M.2 NVMe SSD boot support** and a **5-layer active-cooling and thermal-optimization stack** engineered for sustained automotive operation.
 

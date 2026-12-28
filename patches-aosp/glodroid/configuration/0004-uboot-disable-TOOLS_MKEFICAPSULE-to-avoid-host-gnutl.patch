@@ -1,0 +1,22 @@
+From 6914a9d24ae9f5edcce9b2e4611f2f75a12ccbcc Mon Sep 17 00:00:00 2001
+From: Tesla Android Builder <builder@tesla-android.local>
+Date: Mon, 28 Dec 2026 12:30:49 +0000
+Subject: [PATCH] uboot: disable TOOLS_MKEFICAPSULE to avoid host gnutls
+ dependency
+
+---
+ platform/common/broadcom/uboot.config | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/platform/common/broadcom/uboot.config b/platform/common/broadcom/uboot.config
+index a0f1cc9..5ab4894 100644
+--- a/platform/common/broadcom/uboot.config
++++ b/platform/common/broadcom/uboot.config
+@@ -18,3 +18,4 @@ CONFIG_FASTBOOT_BUF_ADDR=0x3000000
+ CONFIG_FASTBOOT_BUF_SIZE=0x1000000
+ CONFIG_USB_GADGET_DWC2_OTG=y
+ CONFIG_USB_GADGET_DOWNLOAD=y
++# CONFIG_TOOLS_MKEFICAPSULE is not set
+-- 
+2.43.0
+

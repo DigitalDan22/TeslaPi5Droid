@@ -1,0 +1,30 @@
+From 967b3ffa24233d95f15097857813a48e072ec96a Mon Sep 17 00:00:00 2001
+From: Tesla Android Builder <builder@tesla-android.local>
+Date: Mon, 28 Dec 2026 11:29:41 +0000
+Subject: [PATCH] Use android.hardware.graphics.composer3-V2-ndk on Android 14
+
+---
+ meson_drmhwcomposer.mk | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/meson_drmhwcomposer.mk b/meson_drmhwcomposer.mk
+index 6c103bc..3d0286c 100644
+--- a/meson_drmhwcomposer.mk
++++ b/meson_drmhwcomposer.mk
+@@ -30,8 +30,13 @@ AOSPEXT_GEN_TARGETS := \
+ ifeq ($(shell test $(PLATFORM_SDK_VERSION) -ge 33; echo $$?), 0)
+ 
+ LOCAL_HEADER_LIBRARIES += android.hardware.graphics.composer3-command-buffer
++ifeq ($(shell test $(PLATFORM_SDK_VERSION) -ge 34; echo $$?), 0)
++LOCAL_SHARED_LIBRARIES += android.hardware.graphics.composer3-V2-ndk libbinder libbinder_ndk
++AOSPEXT_GEN_PKGCONFIGS += android.hardware.graphics.composer3-V2-ndk binder binder_ndk
++else
+ LOCAL_SHARED_LIBRARIES += android.hardware.graphics.composer3-V1-ndk libbinder libbinder_ndk
+ AOSPEXT_GEN_PKGCONFIGS += android.hardware.graphics.composer3-V1-ndk binder binder_ndk
++endif
+ AOSPEXT_GEN_TARGETS += \
+     bin:hw/android.hardware.composer.hwc3-service.drm:hw:android.hardware.composer.hwc3-service.drm: \
+     etc:init/hwc3-drm.rc:init:hwc3-drm.rc: \
+-- 
+2.43.0
+

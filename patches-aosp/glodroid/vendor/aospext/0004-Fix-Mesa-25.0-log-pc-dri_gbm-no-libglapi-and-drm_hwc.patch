@@ -1,0 +1,82 @@
+From d04945976e1070bec53ba47f7f6bf86398251b21 Mon Sep 17 00:00:00 2001
+From: Tesla Android Builder <builder@tesla-android.local>
+Date: Mon, 28 Dec 2026 15:19:03 +0000
+Subject: [PATCH] Fix Mesa 25.0 (log pc, dri_gbm, no libglapi) and
+ drm_hwcomposer pkgconfigs
+
+---
+ meson_drmhwcomposer.mk | 10 ++++++++--
+ meson_mesa3d.mk        | 15 +++++++++------
+ 2 files changed, 17 insertions(+), 8 deletions(-)
+
+diff --git a/meson_drmhwcomposer.mk b/meson_drmhwcomposer.mk
+index 3d0286c..3602a93 100644
+--- a/meson_drmhwcomposer.mk
++++ b/meson_drmhwcomposer.mk
+@@ -15,8 +15,14 @@ AOSPEXT_PROJECT_NAME := DRMHWCOMPOSER
+ AOSPEXT_BUILD_SYSTEM := meson
+ 
+ LOCAL_HEADER_LIBRARIES :=
+-LOCAL_SHARED_LIBRARIES := libbase libcutils libdrm libhardware libhidlbase liblog libsync libui libutils
+-AOSPEXT_GEN_PKGCONFIGS := base cutils drm hardware hidlbase log sync ui utils
++LOCAL_STATIC_LIBRARIES := libaidlcommonsupport
++LOCAL_SHARED_LIBRARIES := libbase libcutils libdrm libhardware libhidlbase liblog libsync libui libutils \
++    android.hardware.graphics.composer@2.1-resources \
++    android.hardware.graphics.composer@2.2-resources
++AOSPEXT_GEN_PKGCONFIGS := base cutils drm hardware hidlbase log sync ui utils \
++    aidlcommonsupport \
++    android.hardware.graphics.composer@2.1-resources \
++    android.hardware.graphics.composer@2.2-resources
+ 
+ MESON_BUILD_ARGUMENTS := \
+ 
+diff --git a/meson_mesa3d.mk b/meson_mesa3d.mk
+index ab68afa..be5db01 100644
+--- a/meson_mesa3d.mk
++++ b/meson_mesa3d.mk
+@@ -49,8 +49,7 @@ AOSPEXT_GEN_TARGETS := $(BOARD_MESA3D_EXTRA_TARGETS)
+ 
+ ifneq ($(strip $(BOARD_MESA3D_GALLIUM_DRIVERS)),)
+ AOSPEXT_GEN_TARGETS += \
+-    lib:libgallium_dri.so:dri:libgallium_dri:   \
+-    lib:libglapi.so::libglapi:                  \
++    lib:libgallium_dri.so::libgallium_dri:      \
+     lib:libEGL.so:egl:libEGL_mesa:              \
+     lib:libGLESv1_CM.so:egl:libGLESv1_CM_mesa:  \
+     lib:libGLESv2.so:egl:libGLESv2_mesa:        \
+@@ -58,7 +57,9 @@ AOSPEXT_GEN_TARGETS += \
+ endif
+ 
+ ifneq ($(filter true, $(BOARD_MESA3D_BUILD_LIBGBM)),)
+-AOSPEXT_GEN_TARGETS += lib:$(MESA_LIBGBM_NAME).so::$(MESA_LIBGBM_NAME):
++AOSPEXT_GEN_TARGETS += \
++    lib:$(MESA_LIBGBM_NAME).so::$(MESA_LIBGBM_NAME): \
++    lib:gbm/dri_gbm.so:gbm:dri_gbm:
+ endif
+ 
+ AOSPEXT_GEN_TARGETS += \
+@@ -69,7 +70,7 @@ include $(CLEAR_VARS)
+ LOCAL_SHARED_LIBRARIES := libc libdl libdrm libm liblog libcutils libz libc++ libnativewindow libsync libhardware
+ LOCAL_STATIC_LIBRARIES := libexpat libarect libelf
+ LOCAL_HEADER_LIBRARIES := libnativebase_headers hwvulkan_headers
+-AOSPEXT_GEN_PKGCONFIGS := cutils expat hardware libdrm:$(LIBDRM_VERSION) nativewindow sync zlib:1.2.11 libelf
++AOSPEXT_GEN_PKGCONFIGS := cutils expat hardware libdrm:$(LIBDRM_VERSION) log nativewindow sync zlib:1.2.11 libelf
+ LOCAL_CFLAGS += $(BOARD_MESA3D_CFLAGS)
+ 
+ ifneq ($(filter swrast,$(BOARD_MESA3D_GALLIUM_DRIVERS) $(BOARD_MESA3D_VULKAN_DRIVERS)),)
+@@ -144,8 +145,10 @@ $(SYMLINKS_TARGET): $(AOSPEXT_INTERNAL_BUILD_TARGET)
+ 	# Create Symlinks
+ 	mkdir -p $$(dir $$@)
+ ifneq ($(strip $(BOARD_MESA3D_GALLIUM_DRIVERS)),)
+-	ls -1 $$(MESA3D_LIB_INSTALL_DIR)/dri/ | PATH=/usr/bin:$$PATH xargs -I{} ln -s -f libgallium_dri.so $$(dir $$@)/{}
+-	cp `ls -1 $$(MESA3D_LIB_INSTALL_DIR)/dri/* | head -1` $$(MESA3D_LIB_INSTALL_DIR)/libgallium_dri.so
++	if [ -d "$$(MESA3D_LIB_INSTALL_DIR)/dri" ]; then \
++		ls -1 $$(MESA3D_LIB_INSTALL_DIR)/dri/ | PATH=/usr/bin:$$PATH xargs -I{} ln -s -f libgallium_dri.so $$(dir $$@)/{}; \
++		cp `ls -1 $$(MESA3D_LIB_INSTALL_DIR)/dri/* | head -1` $$(MESA3D_LIB_INSTALL_DIR)/libgallium_dri.so; \
++	fi
+ endif
+ 	touch $$@
+ endef
+-- 
+2.43.0
+

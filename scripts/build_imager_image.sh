@@ -79,7 +79,7 @@ if [ "${INSTALL_DEPS}" -eq 1 ]; then
         git-core gnupg flex bison build-essential zip curl zlib1g-dev \
         libc6-dev-i386 x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev \
         libxml2-utils xsltproc unzip fontconfig \
-        swig libssl-dev device-tree-compiler mtools git gettext libgmp-dev \
+        swig libssl-dev libgnutls28-dev device-tree-compiler mtools git gettext libgmp-dev \
         libmpc-dev cpio rsync dosfstools kmod gdisk lz4 meson cmake \
         libglib2.0-dev git-lfs gcc-aarch64-linux-gnu xz-utils \
         python3-pip pkg-config python3-dev ninja-build python-is-python3 wget
@@ -99,6 +99,38 @@ fi
 if [ "${SKIP_UNFOLD}" -eq 0 ]; then
     echo "=== Unfolding & patching AOSP 14 tree for Raspberry Pi 5 ==="
     TESLA_ANDROID_NO_GAPPS="${NO_GAPPS}" ./unfold_aosp.sh
+fi
+
+# 3b. Ensure local OTA/recovery signing keys exist when CI private keys are not provided
+TA_SIGN_DIR="${REPO_ROOT}/aosptree/vendor/tesla-android/signing"
+AOSP_SEC_DIR="${REPO_ROOT}/aosptree/build/make/target/product/security"
+if [ ! -f "${TA_SIGN_DIR}/platform.x509.pem" ] && [ -f "${AOSP_SEC_DIR}/platform.x509.pem" ]; then
+    echo "=== Populating local AOSP dev signing keys in vendor/tesla-android/signing ==="
+    mkdir -p "${TA_SIGN_DIR}"
+    cp "${AOSP_SEC_DIR}/platform.x509.pem" "${TA_SIGN_DIR}/platform.x509.pem"
+    cp "${AOSP_SEC_DIR}/platform.pk8" "${TA_SIGN_DIR}/platform.pk8"
+    cp "${AOSP_SEC_DIR}/testkey.x509.pem" "${TA_SIGN_DIR}/releasekey.x509.pem"
+    cp "${AOSP_SEC_DIR}/testkey.pk8" "${TA_SIGN_DIR}/releasekey.pk8"
+fi
+
+# 3c. Ensure local lighttpd TLS certificates exist when CI certs are not provided
+TA_CERT_DIR="${REPO_ROOT}/aosptree/vendor/tesla-android/services/lighttpd/certificates"
+for _ta_domain in device.teslaandroid.com fullscreen.device.teslaandroid.com; do
+    if [ ! -f "${TA_CERT_DIR}/${_ta_domain}/fullchain.pem" ] || [ ! -f "${TA_CERT_DIR}/${_ta_domain}/privkey.pem" ]; then
+        echo "=== Generating self-signed TLS certificate for ${_ta_domain} ==="
+        mkdir -p "${TA_CERT_DIR}/${_ta_domain}"
+        openssl req -x509 -newkey rsa:2048 -nodes             -keyout "${TA_CERT_DIR}/${_ta_domain}/privkey.pem"             -out "${TA_CERT_DIR}/${_ta_domain}/fullchain.pem"             -days 3650             -subj "/CN=${_ta_domain}"             -addext "subjectAltName=DNS:${_ta_domain}" 2>/dev/null
+    fi
+done
+
+# 3d. Ensure legacy RenderScript clang-3289846 and AOSP host tools (bcc_strip_attr/libLLVM_android)
+#     can load libncurses.so.5 / libtinfo.so.5 on Ubuntu 24.04
+if [ ! -e "/usr/lib/x86_64-linux-gnu/libncurses.so.5" ]; then
+    for _nc_dir in         "${REPO_ROOT}/aosptree/prebuilts/clang/host/linux-x86/clang-3289846/lib64"         "${REPO_ROOT}/aosptree/out/host/linux-x86/lib64"; do
+        mkdir -p "${_nc_dir}"
+        [ -e /usr/lib/x86_64-linux-gnu/libncursesw.so.6 ] && ln -sf /usr/lib/x86_64-linux-gnu/libncursesw.so.6 "${_nc_dir}/libncurses.so.5"
+        [ -e /usr/lib/x86_64-linux-gnu/libtinfo.so.6 ] && ln -sf /usr/lib/x86_64-linux-gnu/libtinfo.so.6 "${_nc_dir}/libtinfo.so.5"
+    done
 fi
 
 # 4. Compile Raspberry Pi 5 ROM

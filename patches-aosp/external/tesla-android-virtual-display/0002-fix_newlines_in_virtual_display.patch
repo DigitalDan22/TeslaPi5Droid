@@ -1,0 +1,266 @@
+From 1b991c9255ed2ad4db55a0048341e90a072f415c Mon Sep 17 00:00:00 2001
+From: Builder <builder@tesla-android.local>
+Date: Mon, 28 Dec 2026 15:00:46 +0000
+Subject: [PATCH] fix_newlines_in_virtual_display
+
+---
+ encode/sw_encoder.cpp             | 12 ++----
+ tesla-android-virtual-display.cpp | 72 +++++++++++--------------------
+ 2 files changed, 28 insertions(+), 56 deletions(-)
+
+diff --git a/encode/sw_encoder.cpp b/encode/sw_encoder.cpp
+index 362a35e..b8a1724 100644
+--- a/encode/sw_encoder.cpp
++++ b/encode/sw_encoder.cpp
+@@ -140,8 +140,7 @@ bool SwH264Encoder::configure(unsigned width, unsigned height, unsigned bitrateK
+ 
+     mCodec = AMediaCodec_createEncoderByType("video/avc");
+     if (mCodec == nullptr) {
+-        fprintf(stderr, "SwH264Encoder: failed to create video/avc AMediaCodec
+-");
++        fprintf(stderr, "SwH264Encoder: failed to create video/avc AMediaCodec\n");
+         return false;
+     }
+ 
+@@ -159,16 +158,14 @@ bool SwH264Encoder::configure(unsigned width, unsigned height, unsigned bitrateK
+     media_status_t st = AMediaCodec_configure(mCodec, fmt, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
+     AMediaFormat_delete(fmt);
+     if (st != AMEDIA_OK) {
+-        fprintf(stderr, "SwH264Encoder: AMediaCodec_configure failed (%d)
+-", static_cast<int>(st));
++        fprintf(stderr, "SwH264Encoder: AMediaCodec_configure failed (%d)\n", static_cast<int>(st));
+         release();
+         return false;
+     }
+ 
+     st = AMediaCodec_start(mCodec);
+     if (st != AMEDIA_OK) {
+-        fprintf(stderr, "SwH264Encoder: AMediaCodec_start failed (%d)
+-", static_cast<int>(st));
++        fprintf(stderr, "SwH264Encoder: AMediaCodec_start failed (%d)\n", static_cast<int>(st));
+         release();
+         return false;
+     }
+@@ -179,8 +176,7 @@ bool SwH264Encoder::configure(unsigned width, unsigned height, unsigned bitrateK
+     mFps = fps;
+     mFrameIndex = 0;
+     mForceKeyPending = true;
+-    fprintf(stderr, "SwH264Encoder: configured %ux%u @ %u kbps, %u fps
+-",
++    fprintf(stderr, "SwH264Encoder: configured %ux%u @ %u kbps, %u fps\n",
+             mWidth, mHeight, mBitrateKbps, mFps);
+     return true;
+ }
+diff --git a/tesla-android-virtual-display.cpp b/tesla-android-virtual-display.cpp
+index 8e5bab3..de4ce76 100644
+--- a/tesla-android-virtual-display.cpp
++++ b/tesla-android-virtual-display.cpp
+@@ -157,17 +157,14 @@ void createEncoders() {
+   useSoftwareEncoder = (access("/dev/video11", R_OK | W_OK) != 0);
+ 
+   if (useSoftwareEncoder) {
+-    fprintf(stderr, "No /dev/video11 V4L2 M2M encoder detected (Raspberry Pi 5); using NEON/MediaCodec SW encoder
+-");
++    fprintf(stderr, "No /dev/video11 V4L2 M2M encoder detected (Raspberry Pi 5); using NEON/MediaCodec SW encoder\n");
+     if (isH264) {
+       const unsigned bitrate_kbps = h264_bitrate_kbps_from_quality_percent(encoderQuality);
+-      fprintf(stderr, "SW H264 target bitrate: %u kbps (quality=%d, max_fps=%d)
+-",
++      fprintf(stderr, "SW H264 target bitrate: %u kbps (quality=%d, max_fps=%d)\n",
+               bitrate_kbps, encoderQuality, maxFps);
+       swH264Encoder = std::make_unique<SwH264Encoder>(bitrate_kbps, static_cast<unsigned>(maxFps));
+     } else {
+-      fprintf(stderr, "SW MJPEG (libjpeg-turbo NEON) quality=%d, max_fps=%d
+-", encoderQuality, maxFps);
++      fprintf(stderr, "SW MJPEG (libjpeg-turbo NEON) quality=%d, max_fps=%d\n", encoderQuality, maxFps);
+       swJpegEncoder = std::make_unique<SwJpegEncoder>(encoderQuality);
+     }
+     return;
+@@ -176,8 +173,7 @@ void createEncoders() {
+   if (isH264) {
+     std::string encoder_name_h264 = "encoder_h264";
+     const unsigned bitrate_kbps = h264_bitrate_kbps_from_quality_percent(encoderQuality);
+-    fprintf(stderr, "H264 target bitrate: %u kbps (quality=%d)
+-", bitrate_kbps, encoderQuality);
++    fprintf(stderr, "H264 target bitrate: %u kbps (quality=%d)\n", bitrate_kbps, encoderQuality);
+     encoders.h264_encoder = us_m2m_h264_encoder_init(encoder_name_h264.c_str(), "/dev/video11", bitrate_kbps, 30);
+   } else {
+     std::string encoder_name_jpeg = "encoder_jpeg";
+@@ -192,15 +188,13 @@ static status_t capture_one_simple(const android::DisplayId displayId,
+ 
+   status_t st = ScreenshotClient::captureDisplay(displayId, listener);
+   if (st != NO_ERROR) {
+-    fprintf(stderr, "capture_one_simple(): captureDisplay failed: %d
+-", st);
++    fprintf(stderr, "capture_one_simple(): captureDisplay failed: %d\n", st);
+     return st;
+   }
+ 
+   ScreenCaptureResults results = listener->waitForResults();
+   if (results.buffer == nullptr) {
+-    fprintf(stderr, "capture_one_simple(): null buffer
+-");
++    fprintf(stderr, "capture_one_simple(): null buffer\n");
+     return UNKNOWN_ERROR;
+   }
+ 
+@@ -212,16 +206,14 @@ static bool push_one_screenshot_frame()
+ {
+   const auto ids = SurfaceComposerClient::getPhysicalDisplayIds();
+   if (ids.empty()) {
+-    fprintf(stderr, "push_one_screenshot_frame(): no physical displays found
+-");
++    fprintf(stderr, "push_one_screenshot_frame(): no physical displays found\n");
+     return false;
+   }
+ 
+   android::ScreenCaptureResults results;
+   status_t st = capture_one_simple(ids[0], results);
+   if (st != NO_ERROR) {
+-    fprintf(stderr, "push_one_screenshot_frame(): capture failed (%d)
+-", st);
++    fprintf(stderr, "push_one_screenshot_frame(): capture failed (%d)\n", st);
+     return false;
+   }
+ 
+@@ -236,8 +228,7 @@ static bool push_one_screenshot_frame()
+     void* vaddr = nullptr;
+     st = gb->lock(GRALLOC_USAGE_SW_READ_OFTEN, &vaddr);
+     if (st != NO_ERROR || vaddr == nullptr) {
+-      fprintf(stderr, "push_one_screenshot_frame(): GraphicBuffer::lock failed (%d)
+-", st);
++      fprintf(stderr, "push_one_screenshot_frame(): GraphicBuffer::lock failed (%d)\n", st);
+       return false;
+     }
+     uint8_t* copy = static_cast<uint8_t*>(malloc(bytes));
+@@ -263,15 +254,13 @@ static bool push_one_screenshot_frame()
+ 
+   ANativeWindowBuffer* anb = gb->getNativeBuffer();
+   if (!anb || !anb->handle) {
+-    fprintf(stderr, "push_one_screenshot_frame(): invalid native buffer/handle
+-");
++    fprintf(stderr, "push_one_screenshot_frame(): invalid native buffer/handle\n");
+     return false;
+   }
+ 
+   const int src_fd = anb->handle->data[0];
+   if (src_fd < 0) {
+-    fprintf(stderr, "push_one_screenshot_frame(): no valid dmabuf fd in handle->data[0]
+-");
++    fprintf(stderr, "push_one_screenshot_frame(): no valid dmabuf fd in handle->data[0]\n");
+     return false;
+   }
+ 
+@@ -299,8 +288,7 @@ void capture_thread() {
+   Minicap::DisplayInfo displayInfo;
+ 
+   if (minicap_try_get_display_info(0, &displayInfo) != 0) {
+-    fprintf(stderr, "Failed to get info from internal display
+-");
++    fprintf(stderr, "Failed to get info from internal display\n");
+     exit(1);
+   }
+ 
+@@ -308,28 +296,24 @@ void capture_thread() {
+ 
+   Minicap * minicap = minicap_create(0);
+   if (minicap == NULL) {
+-    fprintf(stderr, "Failed to start display capture
+-");
++    fprintf(stderr, "Failed to start display capture\n");
+     exit(1);
+   }
+ 
+   if (minicap->setRealInfo(displayInfo) != 0) {
+-    fprintf(stderr, "Minicap did not accept real display info
+-");
++    fprintf(stderr, "Minicap did not accept real display info\n");
+     exit(1);
+   }
+ 
+   if (minicap->setDesiredInfo(displayInfo) != 0) {
+-    fprintf(stderr, "Minicap did not accept desired display info
+-");
++    fprintf(stderr, "Minicap did not accept desired display info\n");
+     exit(1);
+   }
+ 
+   minicap->setFrameAvailableListener(&frameWaiter);
+ 
+   if (minicap->applyConfigChanges() != 0) {
+-    fprintf(stderr, "Unable to start minicap with current config
+-");
++    fprintf(stderr, "Unable to start minicap with current config\n");
+     exit(1);
+   }
+ 
+@@ -340,18 +324,15 @@ void capture_thread() {
+   int err;
+   while (true) {
+     if (!frameWaiter.waitForFrame()) {
+-      fprintf(stderr, "Unable to wait for frame, retrying
+-");
++      fprintf(stderr, "Unable to wait for frame, retrying\n");
+       continue;
+     }
+     if ((err = minicap->consumePendingFrame(&capturedFrame)) != 0) {
+       if (err == -EINTR) {
+-        fprintf(stderr, "Frame consumption interrupted by EINTR, retrying
+-");
++        fprintf(stderr, "Frame consumption interrupted by EINTR, retrying\n");
+         continue;
+       } else {
+-        fprintf(stderr, "Unable to consume pending frame
+-");
++        fprintf(stderr, "Unable to consume pending frame\n");
+         exit(1);
+       }
+     }
+@@ -438,8 +419,7 @@ bool encode_frame_hw(us_m2m_encoder_s * encoder,
+   }
+   int compression_result = us_m2m_encoder_compress(encoder, &input_frame, &output_frame, input_frame.force_key_on_encode);
+   if (compression_result != 0) {
+-    fprintf(stderr, "Failed to compress frame (error code: %d)
+-", compression_result);
++    fprintf(stderr, "Failed to compress frame (error code: %d)\n", compression_result);
+     return false;
+   }
+   return (output_frame.data != nullptr && output_frame.used > 0);
+@@ -513,12 +493,10 @@ void encode_thread() {
+ void ws_on_connection_opened(ws_cli_conn_t *client) {
+   char *cli = ws_getaddress(client);
+   const int count = activeWsClients.fetch_add(1, std::memory_order_relaxed) + 1;
+-  printf("Connection opened, addr: %s (active clients: %d)
+-", cli, count);
++  printf("Connection opened, addr: %s (active clients: %d)\n", cli, count);
+ 
+   if (!push_one_screenshot_frame()) {
+-    fprintf(stderr, "Warning: screenshot-on-connect failed; will wait for next minicap frame.
+-");
++    fprintf(stderr, "Warning: screenshot-on-connect failed; will wait for next minicap frame.\n");
+   }
+ 
+   if (isH264) {
+@@ -527,8 +505,7 @@ void ws_on_connection_opened(ws_cli_conn_t *client) {
+     } else if (encoders.h264_encoder) {
+       int rc = us_m2m_encoder_request_keyframe(encoders.h264_encoder);
+       if (rc < 0) {
+-        fprintf(stderr, "request_keyframe failed: %d
+-", rc);
++        fprintf(stderr, "request_keyframe failed: %d\n", rc);
+       }
+     }
+   }
+@@ -540,8 +517,7 @@ void ws_on_connection_closed(ws_cli_conn_t *client) {
+   if (prev <= 0) {
+     activeWsClients.store(0, std::memory_order_relaxed);
+   }
+-  printf("Connection closed, addr: %s (active clients: %d)
+-",
++  printf("Connection closed, addr: %s (active clients: %d)\n",
+          cli, activeWsClients.load(std::memory_order_relaxed));
+ }
+ 
+-- 
+2.43.0
+

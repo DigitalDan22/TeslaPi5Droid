@@ -108,6 +108,17 @@ FAN_CDEV=$(find_fan_cooling_dev)
 FAN_RPM_NODE=$(find_fan_rpm_node)
 NVME_TEMP_NODE=$(find_nvme_temp_node)
 
+# Tune RT task uclamp_min for schedutil: Pi 5's 1.5 GHz floor is fast enough
+# for light RT wakeups (SurfaceFlinger, audio) without spiking all 4 cores to
+# max clock/Vcore on every frame tick. Keep RT boost enabled only in performance mode.
+UCLAMP_RT_NODE="/proc/sys/kernel/sched_util_clamp_min_rt_default"
+if [ -w "${UCLAMP_RT_NODE}" ]; then
+    case "${PROFILE}" in
+        performance) echo 1024 > "${UCLAMP_RT_NODE}" 2>/dev/null ;;
+        *)           echo 0 > "${UCLAMP_RT_NODE}" 2>/dev/null ;;
+    esac
+fi
+
 CURRENT_LEVEL=-1
 CURRENT_FREQ=0
 setprop sys.rpi5.thermal.active_profile "${PROFILE}"

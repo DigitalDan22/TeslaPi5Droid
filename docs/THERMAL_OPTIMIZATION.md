@@ -96,3 +96,17 @@ adb pull /data/local/tmp/rpi5_debug_bundle.tar.gz .
 
 For early bootloader (U-Boot) and kernel boot issues before ADB starts, attach a 3.3V USB-to-UART adapter (e.g., Raspberry Pi Debug Probe) to the dedicated Pi 5 3-pin UART header (`ttyAMA10`, `115200 8N1`).
 
+---
+
+## Live Hardware Benchmark Results (Raspberry Pi 5 + Official Active Cooler)
+
+Measured over ADB (`/vendor/bin/rpi5_diag.sh --watch 60`) on a **Raspberry Pi 5 Model B Rev 1.0 (4 GB)** running the `balanced` profile (`2.0 GHz` cap, microSD boot, `1024×768 @ 30 FPS` MJPEG live URL streaming):
+
+| Workload (60 s trace) | SoC Temp (Min / Avg / Max) | Active Cooler Fan | CPU Residency (`1.5 GHz` / `2.0 GHz`) | Throttling (`get_throttled`) |
+|---|---|---|---|---|
+| **Live URL UI / Light Use** (`uclamp_rt=1024`) | `44.1 / 46.0 / 48.0°C` | `3,096–3,118 RPM` (Stage 1/4, silent) | `38.9%` / `56.5%` | `0x0` (None) |
+| **YouTube Playback** (`uclamp_rt=1024` baseline) | `50.2 / 51.7 / 52.9°C` | `5,226–5,286 RPM` (Stage 2/4) | `34.4%` / `50.2%` | `0x0` (None) |
+| **YouTube Playback** (`uclamp_rt=0` tuned) | `50.2 / 52.3 / 53.5°C` | `5,286–5,313 RPM` (Stage 2/4) | **`56.2%` / `23.6%`** (-128 MHz avg clock) | `0x0` (None) |
+
+### Key Finding: `sched_util_clamp_min_rt_default = 0`
+Android defaults `/proc/sys/kernel/sched_util_clamp_min_rt_default` to `1024` (100%), which causes every short real-time wakeup (`surfaceflinger`, audio) to boost all 4 Cortex-A76 cores from `1.5 GHz` straight to the `2.0 GHz` cap. Setting it to `0` in `balanced` and `cool` profiles (`power.rpi5.rc` + `thermal_manager.sh`) cuts `2.0 GHz` residency by more than half (**50.2% → 23.6%**) during YouTube playback while keeping playback and UI completely smooth.

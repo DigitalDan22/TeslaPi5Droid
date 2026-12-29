@@ -102,7 +102,7 @@ PRODUCT_VENDOR_PROPERTIES += \
 
 # Virtual display size == virtual touchscreen size == headless KMS display mode
 PRODUCT_VENDOR_PROPERTIES += \
-    debug.drm.mode.force=1024x768 \
+    debug.drm.mode.force=1440x1080@30 \
 
 # ==============================================================================
 # Thermal & Power Optimizations (Android OS Layer)

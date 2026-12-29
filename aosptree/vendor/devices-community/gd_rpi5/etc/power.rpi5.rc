@@ -18,6 +18,12 @@ on boot
     write /proc/sys/vm/dirty_expire_centisecs 3000
     write /proc/sys/vm/swappiness 60
 
+on post-fs-data
+    # Load Pi 5 CYW43455 Bluetooth serdev modules once /vendor/etc/firmware/brcm/BCM4345C0.hcd is mounted
+    insmod /vendor_dlkm/lib/modules/kernel/net/bluetooth/bluetooth.ko
+    insmod /vendor_dlkm/lib/modules/kernel/drivers/bluetooth/btbcm.ko
+    insmod /vendor_dlkm/lib/modules/kernel/drivers/bluetooth/hci_uart.ko
+
 on property:sys.boot_completed=1
     # Re-apply schedutil after Android boot-time performance boost ends
     write /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor schedutil

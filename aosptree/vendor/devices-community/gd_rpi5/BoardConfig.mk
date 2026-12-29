@@ -20,6 +20,7 @@ BOARD_MESA3D_VULKAN_DRIVERS := broadcom
 BOARD_KERNEL_CMDLINE += \
     coherent_pool=1M \
     console=ttyAMA10,115200 \
+    8250.nr_uarts=4 \
     no_console_suspend \
     cpufreq.default_governor=schedutil \
     pcie_aspm.policy=powersave \

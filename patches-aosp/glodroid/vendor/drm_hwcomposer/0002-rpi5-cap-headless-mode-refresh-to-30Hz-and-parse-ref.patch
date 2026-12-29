@@ -1,0 +1,67 @@
+From ccd354ffd12d113c3885a5101ff32d819b3d50e0 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 15:53:02 +0000
+Subject: [PATCH] rpi5: cap headless mode refresh to 30Hz and parse @refresh
+ from debug.drm.mode.force
+
+---
+ hwc2_device/HwcDisplayConfigs.cpp | 22 +++++++++++++---------
+ 1 file changed, 13 insertions(+), 9 deletions(-)
+
+diff --git a/hwc2_device/HwcDisplayConfigs.cpp b/hwc2_device/HwcDisplayConfigs.cpp
+index 68012b3..7c4d939 100644
+--- a/hwc2_device/HwcDisplayConfigs.cpp
++++ b/hwc2_device/HwcDisplayConfigs.cpp
+@@ -27,7 +27,7 @@
+ 
+ #include <cutils/properties.h>
+ 
+-constexpr uint32_t kHeadlessModeDisplayVRefresh = 60;
++constexpr uint32_t kHeadlessModeDisplayVRefresh = 30;
+ constexpr uint32_t kSyncLen = 10;
+ constexpr uint32_t kBackPorch = 10;
+ constexpr uint32_t kFrontPorch = 10;
+@@ -40,20 +40,24 @@ uint32_t HwcDisplayConfigs::last_config_id = 1;
+ 
+ void HwcDisplayConfigs::GenFakeMode(uint16_t width, uint16_t height) {
+   char value[PROPERTY_VALUE_MAX];
+-  uint32_t xres = 0, yres = 0;
++  uint32_t xres = 0, yres = 0, vref = kHeadlessModeDisplayVRefresh;
+   if (property_get("debug.drm.mode.force", value, NULL)) {
+     // parse <xres>x<yres>[@<refreshrate>]
+-    if (sscanf(value, "%dx%d", &xres, &yres) != 2) {
++    int parsed = sscanf(value, "%ux%u@%u", &xres, &yres, &vref);
++    if (parsed < 2) {
+       xres = yres = 0;
+     }
++    if (parsed < 3 || vref < 15 || vref > 60) {
++      vref = kHeadlessModeDisplayVRefresh;
++    }
+   }
+ 
+-  const uint16_t kHeadlessModeDisplayWidthMm = xres ? xres : 1600;
+-  const uint16_t kHeadlessModeDisplayHeightMm = yres ? yres : 900;
+-  const uint16_t kHeadlessModeDisplayWidthPx = xres ? xres : 1920;
++  const uint16_t kHeadlessModeDisplayWidthMm = xres ? xres : 1440;
++  const uint16_t kHeadlessModeDisplayHeightMm = yres ? yres : 1080;
++  const uint16_t kHeadlessModeDisplayWidthPx = xres ? xres : 1440;
+   const uint16_t kHeadlessModeDisplayHeightPx = yres ? yres : 1080;
+-  ALOGI("set mode %dx%d@%dHz for HEADLESS-MODE", kHeadlessModeDisplayWidthPx,
+-        kHeadlessModeDisplayHeightPx, kHeadlessModeDisplayVRefresh);
++  ALOGI("set mode %dx%d@%uHz for HEADLESS-MODE", kHeadlessModeDisplayWidthPx,
++        kHeadlessModeDisplayHeightPx, vref);
+ 
+   hwc_configs.clear();
+ 
+@@ -62,7 +66,7 @@ void HwcDisplayConfigs::GenFakeMode(uint16_t width, uint16_t height) {
+   auto headless_drm_mode_info = (drmModeModeInfo){
+       .hdisplay = width,
+       .vdisplay = height,
+-      .vrefresh = kHeadlessModeDisplayVRefresh,
++      .vrefresh = vref,
+       .name = "VIRTUAL-MODE",
+   };
+ 
+-- 
+2.43.0
+

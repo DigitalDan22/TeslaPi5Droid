@@ -1,16 +1,47 @@
-From c03e458d26e15f8846d8f7850a8fd2a942a996c0 Mon Sep 17 00:00:00 2001
+From bba0ca0a0a18c44bb696a15cf9ccf97f7029d393 Mon Sep 17 00:00:00 2001
 From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 23:03:09 +0000
 Subject: [PATCH] rpi5: configure TeslaPi5Droid GitHub OTA Updater and public
  signing key
 
 ---
- products/tesla_android_rpi5.mk |  2 +-
- signing/ota.x509.pem           | 32 ++++++++++++++++++++++++++++++++
- vendor.mk                      | 10 +++++-----
- 3 files changed, 38 insertions(+), 6 deletions(-)
+ applications/preinstall.sh                    |  5 +++
+ .../privapp-permissions-wallpaperpicker2.xml  |  9 ++++++
+ products/tesla_android_rpi5.mk                |  2 +-
+ signing/ota.x509.pem                          | 32 +++++++++++++++++++
+ vendor.mk                                     | 25 +++++++++------
+ 5 files changed, 63 insertions(+), 10 deletions(-)
+ create mode 100644 permissions/privapp-permissions-wallpaperpicker2.xml
  create mode 100644 signing/ota.x509.pem
 
+diff --git a/applications/preinstall.sh b/applications/preinstall.sh
+index 7430b2d..9ba4d21 100755
+--- a/applications/preinstall.sh
++++ b/applications/preinstall.sh
+@@ -8,3 +8,8 @@ if [ "${first_run}" != "false" ]; then
+ 
+    setprop persist.tesla_android.first_run false
+ fi
++
++# Ensure Google Play Services has location permissions for virtual GNSS (Waze / Google Maps)
++pm grant com.google.android.gms android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true
++pm grant com.google.android.gms android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true
++pm grant com.google.android.gms android.permission.ACCESS_BACKGROUND_LOCATION 2>/dev/null || true
+diff --git a/permissions/privapp-permissions-wallpaperpicker2.xml b/permissions/privapp-permissions-wallpaperpicker2.xml
+new file mode 100644
+index 0000000..310832c
+--- /dev/null
++++ b/permissions/privapp-permissions-wallpaperpicker2.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<permissions>
++    <privapp-permissions package="com.android.wallpaper">
++        <permission name="android.permission.BIND_WALLPAPER"/>
++        <permission name="android.permission.LAUNCH_MULTI_PANE_SETTINGS_DEEP_LINK"/>
++        <permission name="android.permission.READ_WALLPAPER_INTERNAL"/>
++        <permission name="android.permission.SET_WALLPAPER_COMPONENT"/>
++    </privapp-permissions>
++</permissions>
 diff --git a/products/tesla_android_rpi5.mk b/products/tesla_android_rpi5.mk
 index 7e2160a..af265ac 100644
 --- a/products/tesla_android_rpi5.mk
@@ -62,7 +93,7 @@ index 0000000..d6f555f
 +s4sWSp9VEXdT3L6L/A0F0PI=
 +-----END CERTIFICATE-----
 diff --git a/vendor.mk b/vendor.mk
-index d801089..c6d6040 100755
+index d801089..8933484 100755
 --- a/vendor.mk
 +++ b/vendor.mk
 @@ -3,18 +3,18 @@
@@ -70,7 +101,7 @@ index d801089..c6d6040 100755
  
  PRODUCT_PROPERTY_OVERRIDES += \
 -    ro.tesla-android.build.version=2026.22.1 \
-+    ro.tesla-android.build.version=0.1.3-alpha \
++    ro.tesla-android.build.version=0.1.4-alpha \
  
  ################################################################################
  
@@ -97,6 +128,33 @@ index d801089..c6d6040 100755
  
  GD_SUPER_PARTITION_SIZE_MB := 7500
  
+@@ -72,11 +72,11 @@ PRODUCT_PROPERTY_OVERRIDES += \
+     persist.tesla-android.offline-mode.is_enabled=1 \
+     persist.tesla-android.offline-mode.telemetry.is_enabled=1 \
+     persist.tesla-android.offline-mode.tesla-firmware-downloads=1 \
+-    persist.tesla-android.virtual-display.resolution.width=1088 \
+-    persist.tesla-android.virtual-display.resolution.height=832 \
++    persist.tesla-android.virtual-display.resolution.width=1440 \
++    persist.tesla-android.virtual-display.resolution.height=1080 \
+     persist.tesla-android.virtual-display.refresh_rate=30 \
+-    persist.tesla-android.virtual-display.quality=70 \
+-    persist.tesla-android.virtual-display.density=200 \
++    persist.tesla-android.virtual-display.quality=85 \
++    persist.tesla-android.virtual-display.density=240 \
+     persist.tesla-android.virtual-display.resolutionPreset=0 \
+     persist.tesla-android.virtual-display.renderer=0 \
+     persist.tesla-android.virtual-display.is-rear-display-enabled=0 \
+@@ -366,3 +366,10 @@ PRODUCT_PROPERTY_OVERRIDES += \
+ 
+ PRODUCT_PROPERTY_OVERRIDES += \
+     persist.waydroid.fake_wifi=* \
++
++# Android Wallpapers picker (Material You Wallpaper & style)
++PRODUCT_PACKAGES += \
++    WallpaperPicker2
++
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/permissions/privapp-permissions-wallpaperpicker2.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/privapp-permissions-wallpaperpicker2.xml
 -- 
 2.43.0
 

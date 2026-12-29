@@ -1,5 +1,7 @@
 # Bluetooth
 /dev/rfkill                                                                  0660   bluetooth  bluetooth
+/sys/class/rfkill/rfkill*   state                                            0660   bluetooth  bluetooth
+/sys/class/rfkill/rfkill*   type                                             0440   bluetooth  bluetooth
 
 # DMA heap (CMA for VideoCore VII / V3D & HEVC decoder)
 /dev/dma_heap/linux,cma                                                      0666   system     graphics

@@ -1,19 +1,54 @@
-From dcc3352343ad9c3b066a0668925a1fdae1f6d27a Mon Sep 17 00:00:00 2001
+From eef7bfc305aef3ef7983c520eb44dc4e787aa81f Mon Sep 17 00:00:00 2001
 From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 23:03:09 +0000
 Subject: [PATCH] Rebrand Updater to TeslaPi5Droid and point OTA to GitHub
  Releases
 
 ---
- .../java/org/lineageos/updater/misc/Utils.java   |  5 +++++
+ .../org/lineageos/updater/UpdatesActivity.java   |  2 +-
+ .../updater/controller/UpdaterController.java    |  9 +++++++++
+ .../java/org/lineageos/updater/misc/Utils.java   | 10 ++++++++--
  app/src/main/res/values/strings.xml              | 16 ++++++++--------
- 2 files changed, 13 insertions(+), 8 deletions(-)
+ 4 files changed, 26 insertions(+), 11 deletions(-)
 
+diff --git a/app/src/main/java/org/lineageos/updater/UpdatesActivity.java b/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
+index 25ca0b8..ba1b857 100644
+--- a/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
++++ b/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
+@@ -592,7 +592,7 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+ 
+         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+         autoCheckInterval.setSelection(Utils.getUpdateCheckSetting(this));
+-        autoDelete.setChecked(prefs.getBoolean(Constants.PREF_AUTO_DELETE_UPDATES, false));
++        autoDelete.setChecked(prefs.getBoolean(Constants.PREF_AUTO_DELETE_UPDATES, true));
+         meteredNetworkWarning.setChecked(prefs.getBoolean(Constants.PREF_METERED_NETWORK_WARNING,
+                 prefs.getBoolean(Constants.PREF_MOBILE_DATA_WARNING, true)));
+         abPerfMode.setChecked(prefs.getBoolean(Constants.PREF_AB_PERF_MODE, false));
+diff --git a/app/src/main/java/org/lineageos/updater/controller/UpdaterController.java b/app/src/main/java/org/lineageos/updater/controller/UpdaterController.java
+index daa710c..32ab161 100644
+--- a/app/src/main/java/org/lineageos/updater/controller/UpdaterController.java
++++ b/app/src/main/java/org/lineageos/updater/controller/UpdaterController.java
+@@ -85,6 +85,15 @@ public class UpdaterController {
+         Utils.cleanupDownloadsDir(context);
+ 
+         for (Update update : mUpdatesDbHelper.getUpdates()) {
++            if (!Utils.isCompatible(update)) {
++                Log.d(TAG, "Pruning already-installed/incompatible update " + update.getName());
++                mUpdatesDbHelper.removeUpdate(update.getDownloadId());
++                if (update.getFile() != null && update.getFile().exists()) {
++                    //noinspection ResultOfMethodCallIgnored
++                    update.getFile().delete();
++                }
++                continue;
++            }
+             addUpdate(update, false);
+         }
+     }
 diff --git a/app/src/main/java/org/lineageos/updater/misc/Utils.java b/app/src/main/java/org/lineageos/updater/misc/Utils.java
-index 1cf2849..12e08ec 100644
+index 1cf2849..4a217fd 100644
 --- a/app/src/main/java/org/lineageos/updater/misc/Utils.java
 +++ b/app/src/main/java/org/lineageos/updater/misc/Utils.java
-@@ -96,6 +96,11 @@ public class Utils {
+@@ -96,11 +96,17 @@ public class Utils {
      }
  
      public static boolean isCompatible(UpdateBaseInfo update) {
@@ -25,6 +60,22 @@ index 1cf2849..12e08ec 100644
          return true;
      }
  
+     public static boolean canInstall(UpdateBaseInfo update) {
+-        return true;
++        return SystemProperties.getBoolean(Constants.PROP_UPDATER_ALLOW_DOWNGRADING, false)
++                || update.getTimestamp() > BuildInfoUtils.getBuildDateTimestamp();
+     }
+ 
+     public static List<UpdateInfo> parseJson(File file, boolean compatibleOnly)
+@@ -274,7 +280,7 @@ public class Utils {
+         long prevTimestamp = preferences.getLong(Constants.PREF_INSTALL_OLD_TIMESTAMP, 0);
+         String lastUpdatePath = preferences.getString(Constants.PREF_INSTALL_PACKAGE_PATH, null);
+         boolean reinstalling = preferences.getBoolean(Constants.PREF_INSTALL_AGAIN, false);
+-        boolean deleteUpdates = preferences.getBoolean(Constants.PREF_AUTO_DELETE_UPDATES, false);
++        boolean deleteUpdates = preferences.getBoolean(Constants.PREF_AUTO_DELETE_UPDATES, true);
+         if ((buildTimestamp != prevTimestamp || reinstalling) && deleteUpdates &&
+                 lastUpdatePath != null) {
+             File lastUpdate = new File(lastUpdatePath);
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 index cde086c..5e9bc8f 100644
 --- a/app/src/main/res/values/strings.xml

@@ -9,9 +9,11 @@
 arm_64bit=1
 kernel=u-boot.bin
 
-# Dedicated Raspberry Pi 5 UART debug connector (ttyAMA10 @ 115200)
-enable_uart=1
-uart_2ndstage=1
+# UART debug disabled by default: Pi 5 EEPROM >= 2024-12-07 routes enable_uart=1
+# to the 40-pin header (GPIO 14/15) when no 3-pin debug cable is attached, causing
+# floating RX noise to abort U-Boot autoboot. Uncomment only with a UART cable attached.
+enable_uart=0
+uart_2ndstage=0
 
 # Graphics: VideoCore VII (V3D 7.1) + VC4 KMS
 dtoverlay=vc4-kms-v3d-pi5

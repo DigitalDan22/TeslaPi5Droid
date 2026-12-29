@@ -1,13 +1,13 @@
 {
   "response": [
     {
-      "datetime": 1798559732,
-      "filename": "TeslaPi5Droid-v0.1.4-alpha-rpi5-ota.zip",
-      "id": "357d3cba2d51ab1e12e0a3a48eaa689e70d7b50d5fb091d85fe2d5bc304dbc6d",
-      "romtype": "ALPHA",
-      "size": 767770562,
-      "url": "https://github.com/DigitalDan22/TeslaPi5Droid/releases/download/v0.1.4-alpha/TeslaPi5Droid-v0.1.4-alpha-rpi5-ota.zip",
-      "version": "0.1.4-alpha"
+      "datetime": 1798566227,
+      "filename": "TeslaPi5Droid-v0.1.5-beta-rpi5-ota.zip",
+      "id": "a397f1aea4a42cd478a9a82b7c488d59068b378283b3aebc246558f315afb448",
+      "romtype": "BETA",
+      "size": 767792706,
+      "url": "https://github.com/DigitalDan22/TeslaPi5Droid/releases/download/v0.1.5-beta/TeslaPi5Droid-v0.1.5-beta-rpi5-ota.zip",
+      "version": "0.1.5-beta"
     }
   ]
 }

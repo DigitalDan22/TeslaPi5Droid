@@ -1,0 +1,27 @@
+From 0c42e842bcee9ca1b16a4c881d49f2e1ca3d96ec Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:12:52 +0000
+Subject: [PATCH] rpi5: sign WallpaperPicker2 with platform certificate for
+ SystemUI CustomizationProvider
+
+Change-Id: I9968cf6021276eec71a3d62954fb0d30958d3db1
+---
+ Android.bp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Android.bp b/Android.bp
+index 3c5ef19..4dd8449 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -119,7 +119,7 @@ java_defaults {
+     ],
+     resource_zips: [":WallpaperPicker2_res"],
+ 
+-    certificate: "",
++    certificate: "platform",
+ 
+     optimize: {
+         enabled: false,
+-- 
+2.43.0
+

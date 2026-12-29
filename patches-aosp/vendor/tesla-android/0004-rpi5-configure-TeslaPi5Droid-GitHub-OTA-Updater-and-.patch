@@ -1,25 +1,47 @@
-From bba0ca0a0a18c44bb696a15cf9ccf97f7029d393 Mon Sep 17 00:00:00 2001
+From 761e0a93c122954137c6cace2012cb958a1e9543 Mon Sep 17 00:00:00 2001
 From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 23:03:09 +0000
 Subject: [PATCH] rpi5: configure TeslaPi5Droid GitHub OTA Updater and public
  signing key
 
 ---
- applications/preinstall.sh                    |  5 +++
- .../privapp-permissions-wallpaperpicker2.xml  |  9 ++++++
- products/tesla_android_rpi5.mk                |  2 +-
- signing/ota.x509.pem                          | 32 +++++++++++++++++++
- vendor.mk                                     | 25 +++++++++------
- 5 files changed, 63 insertions(+), 10 deletions(-)
+ applications/preinstall.sh                    |  28 +++-
+ init/init.tesla-android.rc                    |   9 ++
+ .../res/values/config.xml                     |   2 +-
+ .../privapp-permissions-wallpaperpicker2.xml  |  10 ++
+ products/tesla_android_rpi5.mk                |   4 +-
+ services/lighttpd/ensure_tls_cert.sh          |  13 ++
+ services/lighttpd/lighttpd.conf               |  47 +++---
+ .../lighttpd/www-default/beta/assets/logo.svg |  33 ++++
+ services/lighttpd/www-default/beta/index.html | 108 +------------
+ .../www-default/beta/js/core/api-client.js    |   2 +-
+ .../lighttpd/www-default/beta/js/core/app.js  | 151 ++----------------
+ .../www-default/beta/js/core/shared.js        |  21 ++-
+ .../beta/js/home/home-controller.js           |   6 +-
+ .../beta/js/shell/shell-controller.js         | 142 +++-------------
+ services/lighttpd/www-redirect/index.html     |   6 +-
+ signing/ota.x509.pem                          |  32 ++++
+ vendor.mk                                     |  28 ++--
+ 17 files changed, 231 insertions(+), 411 deletions(-)
  create mode 100644 permissions/privapp-permissions-wallpaperpicker2.xml
+ create mode 100755 services/lighttpd/ensure_tls_cert.sh
+ create mode 100755 services/lighttpd/www-default/beta/assets/logo.svg
  create mode 100644 signing/ota.x509.pem
 
 diff --git a/applications/preinstall.sh b/applications/preinstall.sh
-index 7430b2d..9ba4d21 100755
+index 7430b2d..522b21a 100755
 --- a/applications/preinstall.sh
 +++ b/applications/preinstall.sh
-@@ -8,3 +8,8 @@ if [ "${first_run}" != "false" ]; then
+@@ -1,10 +1,32 @@
+ #!/system/bin/sh
  
+ first_run=$(getprop persist.tesla_android.first_run)
+-echo ${first_run}
++echo "${first_run}"
+ if [ "${first_run}" != "false" ]; then
+-
+    pm install -g "/vendor/etc/preinstall/AutoKit.apk_"
+-
     setprop persist.tesla_android.first_run false
  fi
 +
@@ -27,26 +49,97 @@ index 7430b2d..9ba4d21 100755
 +pm grant com.google.android.gms android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true
 +pm grant com.google.android.gms android.permission.ACCESS_COARSE_LOCATION 2>/dev/null || true
 +pm grant com.google.android.gms android.permission.ACCESS_BACKGROUND_LOCATION 2>/dev/null || true
++
++# Deterministic unified naming: "Tesla Pi5 Droid XXXX" across Device Name, Bluetooth, and SoftAP SSID
++if [ "$(getprop persist.tesla-android.naming_v2)" != "1" ]; then
++   SERIAL=$(getprop ro.boot.serialno)
++   DIGITS="5000"
++   if [ -n "${SERIAL}" ] && [ "${#SERIAL}" -ge 4 ]; then
++       TAIL4=$(echo "${SERIAL}" | tail -c 5 | tr -d '\n')
++       DEC=$((0x${TAIL4})) 2>/dev/null || DEC=4000
++       DIGITS=$(( (DEC % 9000) + 1000 ))
++   fi
++   NEW_NAME="Tesla Pi5 Droid ${DIGITS}"
++   settings put global device_name "${NEW_NAME}" 2>/dev/null || true
++   settings put secure bluetooth_name "${NEW_NAME}" 2>/dev/null || true
++   SOFTAP_XML="/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml"
++   if [ -f "${SOFTAP_XML}" ] && grep -q "Tesla-Android_" "${SOFTAP_XML}" 2>/dev/null; then
++       sed -i -E "s/Tesla-Android_[0-9]+/${NEW_NAME}/g" "${SOFTAP_XML}" 2>/dev/null || true
++   fi
++   setprop persist.tesla-android.naming_v2 1
++fi
+diff --git a/init/init.tesla-android.rc b/init/init.tesla-android.rc
+index 357d977..585803c 100755
+--- a/init/init.tesla-android.rc
++++ b/init/init.tesla-android.rc
+@@ -2,6 +2,7 @@ on zygote-start
+     # Create directories for lighttpd logs
+     mkdir /data/vendor/tesla-android
+     mkdir /data/vendor/tesla-android/lighttpd
++    mkdir /data/vendor/tesla-android/tls 0750 root root
+     mkdir /data/vendor/tesla-android/udev
+     # Create directories OTA updates
+     mkdir /data/vendor/tesla-android/ota 0770 system cache encryption=Require
+@@ -21,6 +22,13 @@ service preinstall /system/bin/sh /vendor/etc/preinstall.sh
+      disabled
+      oneshot
+ 
++service ensureTlsCert /system/bin/sh /vendor/etc/ensure_tls_cert.sh
++     user root
++     group root
++     seclabel u:r:init:s0
++     disabled
++     oneshot
++
+ service lighttpd /vendor/bin/lighttpd -f /vendor/tesla-android/lighttpd/lighttpd.conf -D
+      user root
+      group root
+@@ -89,5 +97,6 @@ on property:sys.boot_completed=1
+     start tesla-android-virtual-display
+     start tesla-android-virtual-gnss
+     start tesla-android-audio-relay
++    exec_start ensureTlsCert
+     start lighttpd
+     start preinstall
+diff --git a/overlays/ServiceWifiResources/res/values/config.xml b/overlays/ServiceWifiResources/res/values/config.xml
+index 3f18e8c..706de33 100755
+--- a/overlays/ServiceWifiResources/res/values/config.xml
++++ b/overlays/ServiceWifiResources/res/values/config.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="wifi_tether_configure_ssid_default" translatable="false">Tesla-Android</string>
++    <string name="wifi_tether_configure_ssid_default" translatable="false">Tesla Pi5 Droid</string>
+     <integer translatable="false" name="config_wifiFrameworkSoftApShutDownTimeoutMilliseconds">86400000</integer>
+     <bool translatable="false" name="config_wifi5ghzSupport">true</bool>
+     <bool translatable="false" name="config_wifi_softap_ieee80211ac_supported">true</bool>
 diff --git a/permissions/privapp-permissions-wallpaperpicker2.xml b/permissions/privapp-permissions-wallpaperpicker2.xml
 new file mode 100644
-index 0000000..310832c
+index 0000000..3e09c62
 --- /dev/null
 +++ b/permissions/privapp-permissions-wallpaperpicker2.xml
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,10 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<permissions>
 +    <privapp-permissions package="com.android.wallpaper">
 +        <permission name="android.permission.BIND_WALLPAPER"/>
++        <permission name="android.permission.CUSTOMIZE_SYSTEM_UI"/>
 +        <permission name="android.permission.LAUNCH_MULTI_PANE_SETTINGS_DEEP_LINK"/>
 +        <permission name="android.permission.READ_WALLPAPER_INTERNAL"/>
 +        <permission name="android.permission.SET_WALLPAPER_COMPONENT"/>
 +    </privapp-permissions>
 +</permissions>
 diff --git a/products/tesla_android_rpi5.mk b/products/tesla_android_rpi5.mk
-index 7e2160a..af265ac 100644
+index 7e2160a..e7c039b 100644
 --- a/products/tesla_android_rpi5.mk
 +++ b/products/tesla_android_rpi5.mk
-@@ -15,6 +15,6 @@ PRODUCT_MANUFACTURER := RaspberryPiFoundation
+@@ -10,11 +10,11 @@ PRODUCT_BOARD_PLATFORM := broadcom
+ PRODUCT_NAME := tesla_android_rpi5
+ PRODUCT_DEVICE := gd_rpi5
+ PRODUCT_BRAND := RaspberryPI
+-PRODUCT_MODEL := rpi5
++PRODUCT_MODEL := Raspberry Pi 5
+ PRODUCT_MANUFACTURER := RaspberryPiFoundation
  
  PRODUCT_PROPERTY_OVERRIDES += \
      ro.tesla-android.device=rpi5 \
@@ -54,6 +147,868 @@ index 7e2160a..af265ac 100644
 +    persist.tesla-android.updater.uri=https://raw.githubusercontent.com/DigitalDan22/TeslaPi5Droid/main/ota/rpi5.json \
  
  GD_LCD_DENSITY = 200
+diff --git a/services/lighttpd/ensure_tls_cert.sh b/services/lighttpd/ensure_tls_cert.sh
+new file mode 100755
+index 0000000..0cb6347
+--- /dev/null
++++ b/services/lighttpd/ensure_tls_cert.sh
+@@ -0,0 +1,13 @@
++#!/system/bin/sh
++TLS_DIR="/data/vendor/tesla-android/tls"
++FALLBACK="/vendor/tesla-android/lighttpd/certificates/device.teslaandroid.com"
++mkdir -p "${TLS_DIR}"
++chmod 0750 "${TLS_DIR}"
++if [ ! -s "${TLS_DIR}/fullchain.pem" ] || [ ! -s "${TLS_DIR}/privkey.pem" ]; then
++    if [ -f "${FALLBACK}/fullchain.pem" ] && [ -f "${FALLBACK}/privkey.pem" ]; then
++        cp "${FALLBACK}/fullchain.pem" "${TLS_DIR}/fullchain.pem"
++        cp "${FALLBACK}/privkey.pem" "${TLS_DIR}/privkey.pem"
++        chmod 0644 "${TLS_DIR}/fullchain.pem"
++        chmod 0600 "${TLS_DIR}/privkey.pem"
++    fi
++fi
+diff --git a/services/lighttpd/lighttpd.conf b/services/lighttpd/lighttpd.conf
+index 5efda46..cdda7bc 100644
+--- a/services/lighttpd/lighttpd.conf
++++ b/services/lighttpd/lighttpd.conf
+@@ -10,21 +10,18 @@ server.modules = (
+     "mod_openssl"
+ )
+ 
+-server.document-root        = "/vendor/tesla-android/lighttpd/www-default"
+-server.error-handler-404    = "/404.html"
+-server.upload-dirs	        = ( "/data/local/tmp" )
++server.document-root        = "/vendor/tesla-android/lighttpd/www-default/beta"
++server.error-handler-404    = "/index.html"
++server.upload-dirs          = ( "/data/local/tmp" )
+ server.errorlog             = "/data/vendor/tesla-android/lighttpd/lighttpd.error.log"
+ server.pid-file             = "/data/vendor/tesla-android/lighttpd/lighttpd.pid"
+ server.port                 = 80
+ accesslog.filename          = "/data/vendor/tesla-android/lighttpd/lighttpd.access.log"
+ accesslog.format            = "%{%s}t|%V|%r|%s|%b"
+ 
+-# Allow streaming response
+-# reference: https://redmine.lighttpd.net/projects/lighttpd/wiki/Server_stream-response-bodyDetails
+ server.stream-response-body = 2
+-#ssl.read-ahead              = "disable"
+ 
+-index-file.names            = ( "index.php", "index.html", "index.lighttpd.html" )
++index-file.names            = ( "index.html" )
+ url.access-deny             = ( "~", ".inc", ".md", ".yml", ".ini" )
+ static-file.exclude-extensions = ( ".php", ".pl", ".fcgi" )
+ 
+@@ -52,60 +49,54 @@ mimetype.assign = (
+ 
+ $SERVER["socket"] == ":443" {
+     ssl.engine = "enable"
+-    ssl.pemfile = "/vendor/tesla-android/lighttpd/certificates/device.teslaandroid.com/fullchain.pem"
+-    ssl.privkey = "/vendor/tesla-android/lighttpd/certificates/device.teslaandroid.com/privkey.pem"
+-    ssl.cipher-list = "AES128-SHA"
++    ssl.pemfile = "/data/vendor/tesla-android/tls/fullchain.pem"
++    ssl.privkey = "/data/vendor/tesla-android/tls/privkey.pem"
++    ssl.openssl.ssl-conf-cmd = ("MinProtocol" => "TLSv1.2")
++    ssl.cipher-list = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
+     ssl.session-cache = "enable"
+     ssl.compression = "disable"
+-    
+-    server.document-root = "/vendor/tesla-android/lighttpd/www-default"
++
++    server.document-root = "/vendor/tesla-android/lighttpd/www-default/beta"
+     server.errorlog = "/data/vendor/tesla-android/lighttpd/lighttpd-ssl.error.log"
+     accesslog.filename = "/data/vendor/tesla-android/lighttpd/lighttpd-ssl.access.log"
+-
+-    $HTTP["host"] =~ "(^|www\.)fullscreen\.device\.teslaandroid\.com$" {
+-        ssl.pemfile = "/vendor/tesla-android/lighttpd/certificates/fullscreen.device.teslaandroid.com/fullchain.pem"
+-        ssl.privkey = "/vendor/tesla-android/lighttpd/certificates/fullscreen.device.teslaandroid.com/privkey.pem"
+-    }
+ }
+ 
+-$HTTP["host"] =~ "(^|.)teslaandroid\.com$|^(192\.168\.[0-9]{1,3}\.[0-9]{1,3}|10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[0-1])\.[0-9]{1,3}\.[0-9]{1,3})$" {
++$HTTP["host"] =~ "(^|\.)tesladroid\.eu$|^(192\.168\.[0-9]{1,3}\.[0-9]{1,3}|10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[0-1])\.[0-9]{1,3}\.[0-9]{1,3})$" {
+     setenv.add-response-header = (
+         "Cross-Origin-Embedder-Policy" => "credentialless",
+         "Cross-Origin-Opener-Policy" => "same-origin",
+     )
+-    
++
+     $HTTP["url"] !~ "^/api(/.*)?$" {
+         setenv.set-response-header = (
+             "Cache-Control" => "no-store, no-cache, must-revalidate, max-age=0",
+             "Pragma"        => "no-cache",
+             "Expires"       => "0"
+         )
+-
+-        # Prevent 304 revalidation behavior from ETags
+         static-file.etags = "disable"
+     }
+-    
++
+     $HTTP["url"] =~ "^/sockets/touchscreen" {
+         proxy.server = ( "" => (( "host" => "127.0.0.1", "port" => 9999)))
+-	proxy.header = ( "upgrade" => "enable" )
+-	setenv.add-request-header   = ( "Connection" => "Upgrade")
+-	setenv.add-response-header  = ( "Connection" => "Upgrade")
++        proxy.header = ( "upgrade" => "enable" )
++        setenv.add-request-header   = ( "Connection" => "Upgrade")
++        setenv.add-response-header  = ( "Connection" => "Upgrade")
+     }
+ 
+     $HTTP["url"] =~ "^/sockets/gps" {
+         proxy.server  = ( "" => (( "host" => "127.0.0.1", "port" => 9998 )))
+         proxy.header = ( "upgrade" => "enable" )
+         setenv.add-request-header   = ( "Connection" => "Upgrade")
+-	setenv.add-response-header  = ( "Connection" => "Upgrade")
++        setenv.add-response-header  = ( "Connection" => "Upgrade")
+     }
+-        
++
+     $HTTP["url"] =~ "^/sockets/audio" {
+         proxy.server  = ( "" => (( "host" => "127.0.0.1", "port" => 8080 )))
+         proxy.header = ( "upgrade" => "enable" )
+         setenv.add-request-header   = ( "Connection" => "Upgrade")
+         setenv.add-response-header  = ( "Connection" => "Upgrade")
+     }
+-        
++
+     $HTTP["url"] =~ "^/sockets/display" {
+         proxy.server  = ( "" => (( "host" => "127.0.0.1", "port" => 9091 )))
+         proxy.header = ( "upgrade" => "enable" )
+diff --git a/services/lighttpd/www-default/beta/assets/logo.svg b/services/lighttpd/www-default/beta/assets/logo.svg
+new file mode 100755
+index 0000000..ae9f157
+--- /dev/null
++++ b/services/lighttpd/www-default/beta/assets/logo.svg
+@@ -0,0 +1,33 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
++  <defs>
++    <linearGradient id="shieldGrad" x1="16" y1="12" x2="104" y2="108" gradientUnits="userSpaceOnUse">
++      <stop offset="0%" stop-color="#FF2A4B"/>
++      <stop offset="52%" stop-color="#E31937"/>
++      <stop offset="100%" stop-color="#9A0F24"/>
++    </linearGradient>
++    <linearGradient id="cyanTrace" x1="24" y1="24" x2="96" y2="96" gradientUnits="userSpaceOnUse">
++      <stop offset="0%" stop-color="#38BDF8"/>
++      <stop offset="100%" stop-color="#22D3EE"/>
++    </linearGradient>
++    <linearGradient id="bgPlate" x1="60" y1="8" x2="60" y2="112" gradientUnits="userSpaceOnUse">
++      <stop offset="0%" stop-color="#191D26"/>
++      <stop offset="100%" stop-color="#0D1017"/>
++    </linearGradient>
++  </defs>
++  <!-- Outer automotive hex-shield -->
++  <path d="M60 8L104 26V59C104 85.5 85.5 104.5 60 112C34.5 104.5 16 85.5 16 59V26L60 8Z" fill="url(#bgPlate)" stroke="url(#shieldGrad)" stroke-width="3.5"/>
++  <!-- Inner subtle circuit frame -->
++  <path d="M60 16L96 31V58.5C96 80.5 80.5 96.5 60 103C39.5 96.5 24 80.5 24 58.5V31L60 16Z" stroke="#262C3B" stroke-width="1.5"/>
++  <!-- Pi 5 / Automotive T-Crest + Android antennae silhouette -->
++  <path d="M35 39C45 34.5 75 34.5 85 39L81 47C73 43.8 66.5 43.3 63.5 43.3L60 49.5L56.5 43.3C53.5 43.3 47 43.8 39 47L35 39Z" fill="url(#shieldGrad)"/>
++  <path d="M54 51H66L60 91L54 51Z" fill="url(#shieldGrad)"/>
++  <!-- Circuit board traces & nodes (Pi 5) -->
++  <path d="M34 62H44L49 69" stroke="url(#cyanTrace)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
++  <circle cx="34" cy="62" r="3" fill="#38BDF8"/>
++  <path d="M86 62H76L71 69" stroke="url(#cyanTrace)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
++  <circle cx="86" cy="62" r="3" fill="#38BDF8"/>
++  <path d="M40 78H48L52 73" stroke="url(#cyanTrace)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
++  <circle cx="40" cy="78" r="2.4" fill="#22D3EE"/>
++  <path d="M80 78H72L68 73" stroke="url(#cyanTrace)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
++  <circle cx="80" cy="78" r="2.4" fill="#22D3EE"/>
++</svg>
+diff --git a/services/lighttpd/www-default/beta/index.html b/services/lighttpd/www-default/beta/index.html
+index daac46d..c2c6872 100644
+--- a/services/lighttpd/www-default/beta/index.html
++++ b/services/lighttpd/www-default/beta/index.html
+@@ -3,14 +3,12 @@
+ <head>
+   <meta charset="utf-8" />
+   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+-  <title>Tesla Android</title>
+-  <link rel="icon" type="image/png" href="./assets/tesla-android-logo.png" />
+-  <link rel="shortcut icon" type="image/png" href="./assets/tesla-android-logo.png" />
+-  <link rel="apple-touch-icon" href="./assets/tesla-android-logo.png" />
++  <title>TeslaPi5Droid</title>
++  <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
++  <link rel="shortcut icon" type="image/svg+xml" href="./assets/logo.svg" />
+ 
+   <link rel="stylesheet" href="./css/app.css" />
+ 
+-
+   <script defer src="./js/vendor/reconnecting/reconnecting-websocket.js"></script>
+   <script defer src="./js/gps/estimator.js"></script>
+   <script defer src="./js/audio/audioplayback.js"></script>
+@@ -22,9 +20,6 @@
+   <script defer src="./js/touchscreen/touchscreen-controller.js"></script>
+   <script defer src="./js/gps/gps-controller.js"></script>
+   <script defer src="./js/audio/audio-controller.js"></script>
+-  <script defer src="./js/release-notes/release-notes-data.js"></script>
+-  <script defer src="./js/release-notes/release-notes-controller.js"></script>
+-  <script defer src="./js/settings/settings-controller.js"></script>
+   <script defer src="./js/home/home-controller.js"></script>
+   <script defer src="./js/shell/shell-controller.js"></script>
+   <script defer src="./js/core/app.js"></script>
+@@ -33,12 +28,12 @@
+   <div id="connectivity-banner" hidden role="status" aria-live="polite">
+     <span class="material-symbols-rounded connectivity-banner-icon">wifi_off</span>
+     <span id="connectivity-banner-text">
+-      Connection with Tesla Android services lost. The app will restart when it comes back.
++      Connection with TeslaPi5Droid services lost. Reconnecting automatically...
+     </span>
+   </div>
+ 
+   <section id="home-shell">
+-    <div id="home-stage" aria-label="Tesla Android virtual display">
++    <div id="home-stage" aria-label="TeslaPi5Droid virtual display">
+       <div id="display-root">
+         <img id="image" alt="" />
+         <canvas id="canvas"></canvas>
+@@ -54,105 +49,14 @@
+         <button id="home-audio-button" class="home-control-button" type="button" title="Toggle audio">
+           <span class="material-symbols-rounded home-control-icon">volume_off</span>
+         </button>
+-        <button id="home-update-button" class="home-control-button update" type="button" title="Open updater" hidden>
+-          <span class="material-symbols-rounded home-control-icon">download</span>
+-        </button>
+-        <button id="home-settings-button" class="home-control-button" type="button" title="Open app pages">
+-          <span class="material-symbols-rounded home-control-icon">settings</span>
+-        </button>
+       </div>
+     </div>
+   </section>
+ 
+-  <section id="panel-shell" hidden>
+-    <header class="app-bar">
+-      <h1 id="app-title">About</h1>
+-    </header>
+-
+-    <main id="panel-content">
+-      <section id="page-about" class="panel-page">
+-        <div class="page-center">
+-          <div class="about-content">
+-            <img class="about-logo" src="./assets/tesla-android-logo.png" alt="Tesla Android logo" />
+-            <div class="about-version-label">Version</div>
+-            <div class="about-version-value" data-app-version></div>
+-            <div class="about-message">
+-              Tesla Android (2nd generation) hardware is now available.
+-              Retrofits are available for 1st generation devices.
+-              More details on https://teslaandroid.com
+-            </div>
+-          </div>
+-        </div>
+-      </section>
+-
+-      <section id="page-release-notes" class="panel-page" hidden>
+-        <div class="release-layout">
+-          <div id="release-versions"></div>
+-          <div id="release-details"></div>
+-        </div>
+-      </section>
+-
+-      <section id="page-donations" class="panel-page" hidden>
+-        <div class="page-center">
+-          <div class="donation-content">
+-            <div class="donation-text">
+-              Thank you for considering a donation to support the ongoing development of Tesla Android. As a community-founded project, your contribution can truly make a difference!
+-            </div>
+-            <img
+-              class="donation-qr"
+-              alt="Donations QR code"
+-              src="./assets/donations-qr.svg"
+-            />
+-          </div>
+-        </div>
+-      </section>
+-
+-      <section id="page-settings" class="panel-page" hidden>
+-        <div class="settings-layout">
+-          <aside id="settings-sidebar"></aside>
+-          <div class="settings-content-wrap">
+-            <div id="settings-banner" hidden>
+-              <span id="settings-banner-text"></span>
+-              <button id="settings-banner-action" type="button">Apply</button>
+-            </div>
+-            <div id="settings-content"></div>
+-          </div>
+-        </div>
+-      </section>
+-    </main>
+-
+-    <nav class="bottom-nav" aria-label="Main navigation">
+-      <button class="bottom-nav-button" data-page="home" type="button">
+-        <span class="material-symbols-rounded bottom-nav-icon">android</span>
+-        <span class="bottom-nav-label">Android OS</span>
+-      </button>
+-      <button class="bottom-nav-button" data-page="about" type="button">
+-        <span class="material-symbols-rounded bottom-nav-icon">info_outline</span>
+-        <span class="bottom-nav-label">About</span>
+-      </button>
+-      <button class="bottom-nav-button" data-page="releaseNotes" type="button">
+-        <span class="material-symbols-rounded bottom-nav-icon">notes</span>
+-        <span class="bottom-nav-label">Release Notes</span>
+-      </button>
+-      <button class="bottom-nav-button" data-page="donations" type="button">
+-        <span class="material-symbols-rounded bottom-nav-icon">monetization_on</span>
+-        <span class="bottom-nav-label">Donations</span>
+-      </button>
+-      <button class="bottom-nav-button" data-page="settings" type="button">
+-        <span class="material-symbols-rounded bottom-nav-icon">settings</span>
+-        <span class="bottom-nav-label">Settings</span>
+-      </button>
+-    </nav>
+-  </section>
+-
+   <div id="display-type-dialog" hidden>
+     <div class="dialog-card">
+       <h2>Display Type</h2>
+-      <p>
+-        Are you using a rear display?<br />
+-        Certain features won't function on the main screen in motion.<br />
+-        You can change the selection in Tesla Android Settings.
+-      </p>
++      <p>Select which display is viewing TeslaPi5Droid.</p>
+       <div class="dialog-actions">
+         <button id="main-display-button" class="primary" type="button">MAIN DISPLAY</button>
+         <button id="rear-display-button" type="button">REAR DISPLAY</button>
+diff --git a/services/lighttpd/www-default/beta/js/core/api-client.js b/services/lighttpd/www-default/beta/js/core/api-client.js
+index 9882c8a..b63a8b7 100644
+--- a/services/lighttpd/www-default/beta/js/core/api-client.js
++++ b/services/lighttpd/www-default/beta/js/core/api-client.js
+@@ -35,7 +35,7 @@
+ 
+     fetchLatestRelease() {
+       return this._fetchJson(
+-        this.githubApiBaseUrl + "/repos/tesla-android/android-raspberry-pi/releases/latest",
++        this.githubApiBaseUrl + "/repos/DigitalDan22/TeslaPi5Droid/releases/latest",
+         {
+           headers: {
+             "X-GitHub-Api-Version": "2022-11-28",
+diff --git a/services/lighttpd/www-default/beta/js/core/app.js b/services/lighttpd/www-default/beta/js/core/app.js
+index 1b821b8..ff2b50c 100644
+--- a/services/lighttpd/www-default/beta/js/core/app.js
++++ b/services/lighttpd/www-default/beta/js/core/app.js
+@@ -18,46 +18,18 @@
+       displayTypeDialog: document.getElementById("display-type-dialog"),
+       displayTypeMainButton: document.getElementById("main-display-button"),
+       displayTypeRearButton: document.getElementById("rear-display-button"),
+-
+       homeShell: document.getElementById("home-shell"),
+-      panelShell: document.getElementById("panel-shell"),
+-      appTitle: document.getElementById("app-title"),
+-      navButtons: Array.from(document.querySelectorAll(".bottom-nav-button")),
+       connectivityBanner: document.getElementById("connectivity-banner"),
+       connectivityBannerText: document.getElementById("connectivity-banner-text"),
+-
+       homeAudioButton: document.getElementById("home-audio-button"),
+-      homeUpdateButton: document.getElementById("home-update-button"),
+-      homeSettingsButton: document.getElementById("home-settings-button"),
+-
+-      releaseVersions: document.getElementById("release-versions"),
+-      releaseDetails: document.getElementById("release-details"),
+-
+-      settingsSidebar: document.getElementById("settings-sidebar"),
+-      settingsContent: document.getElementById("settings-content"),
+-      settingsBanner: document.getElementById("settings-banner"),
+-      settingsBannerText: document.getElementById("settings-banner-text"),
+-      settingsBannerAction: document.getElementById("settings-banner-action"),
+-
+-      pageAbout: document.getElementById("page-about"),
+-      pageReleaseNotes: document.getElementById("page-release-notes"),
+-      pageDonations: document.getElementById("page-donations"),
+-      pageSettings: document.getElementById("page-settings"),
+-
+-      appVersion: document.querySelectorAll("[data-app-version]"),
+     };
+ 
+-    for (let index = 0; index < elements.appVersion.length; index += 1) {
+-      elements.appVersion[index].textContent = TAHtml.constants.APP_VERSION;
+-    }
+-
+     const audioController = new TAHtml.AudioController({
+       audioWebsocketUrl: flavor.audioWebSocket,
+     });
+     audioController.initialize();
+ 
+     let shellController = null;
+-
+     let hasDisplayEnteredNormalOnce = false;
+     let resizeLoadingTimerId = null;
+     let latestResizeMode = "initial";
+@@ -70,11 +42,7 @@
+         elements.displayLoading.hidden = !shouldShow;
+       }
+       if (elements.displayRoot) {
+-        if (shouldShow) {
+-          elements.displayRoot.classList.add("is-loading");
+-        } else {
+-          elements.displayRoot.classList.remove("is-loading");
+-        }
++        elements.displayRoot.classList.toggle("is-loading", shouldShow);
+       }
+       if (elements.touchLayer) {
+         elements.touchLayer.style.pointerEvents = shouldShow ? "none" : "auto";
+@@ -83,21 +51,9 @@
+ 
+     const rendererManager = new TAHtml.DisplayRendererManager({
+       displayRoot: elements.displayRoot,
+-      onSocketOpen: () => {
+-        if (shellController) {
+-          shellController.requestConnectivityCheck("display_socket_open");
+-        }
+-      },
+-      onSocketClose: () => {
+-        if (shellController) {
+-          shellController.requestConnectivityCheck("display_socket_close");
+-        }
+-      },
+-      onSocketError: () => {
+-        if (shellController) {
+-          shellController.requestConnectivityCheck("display_socket_error");
+-        }
+-      },
++      onSocketOpen: () => shellController && shellController.requestConnectivityCheck("display_socket_open"),
++      onSocketClose: () => shellController && shellController.requestConnectivityCheck("display_socket_close"),
++      onSocketError: () => shellController && shellController.requestConnectivityCheck("display_socket_error"),
+       onFrameReceived: () => {
+         lastDisplayFrameTimestamp = Date.now();
+         if (resizeLoadingTimerId !== null) {
+@@ -117,18 +73,12 @@
+       dialogRearButton: elements.displayTypeRearButton,
+       onResizeModeChange: (mode) => {
+         latestResizeMode = mode;
+-
+-        if (mode === "normal") {
+-          hasDisplayEnteredNormalOnce = true;
+-        }
+-
++        if (mode === "normal") hasDisplayEnteredNormalOnce = true;
+         const isLoadingMode = mode === "resize_cooldown" || mode === "resize_in_progress";
+-
+         if (!hasDisplayEnteredNormalOnce) {
+           setDisplayLoadingVisible(false);
+           return;
+         }
+-
+         if (!isLoadingMode) {
+           if (resizeLoadingTimerId !== null) {
+             global.clearTimeout(resizeLoadingTimerId);
+@@ -137,16 +87,12 @@
+           setDisplayLoadingVisible(false);
+           return;
+         }
+-
+         if (resizeLoadingTimerId === null) {
++          const startedAt = Date.now();
+           resizeLoadingTimerId = global.setTimeout(() => {
+             resizeLoadingTimerId = null;
+-            const stillLoading =
+-              latestResizeMode === "resize_cooldown" || latestResizeMode === "resize_in_progress";
+-            const staleFrame =
+-              lastDisplayFrameTimestamp === 0 ||
+-              Date.now() - lastDisplayFrameTimestamp > LOADING_VISIBILITY_DELAY_MS;
+-            if (hasDisplayEnteredNormalOnce && stillLoading && staleFrame) {
++            if ((latestResizeMode === "resize_cooldown" || latestResizeMode === "resize_in_progress")
++                && lastDisplayFrameTimestamp < startedAt) {
+               setDisplayLoadingVisible(true);
+             }
+           }, LOADING_VISIBILITY_DELAY_MS);
+@@ -157,39 +103,15 @@
+     let systemConfiguration = null;
+     try {
+       systemConfiguration = await apiClient.fetchSystemConfiguration();
+-    } catch (error) {
+-      TAHtml.log("Unable to fetch system configuration during bootstrap: " + String(error));
++    } catch (_) {
++      systemConfiguration = {};
+     }
+ 
+-    if (systemConfiguration) {
+-      audioController.applyConfiguration({
+-        audioWebsocketUrl: flavor.audioWebSocket,
+-        isAudioEnabled:
+-          TAHtml.utils.toInt(
+-            systemConfiguration["persist.tesla-android.browser_audio.is_enabled"],
+-            1,
+-          ) === 1,
+-        audioVolume:
+-          TAHtml.utils.toInt(
+-            systemConfiguration["persist.tesla-android.browser_audio.volume"],
+-            100,
+-          ) / 100,
+-      });
+-    }
+-
+-    try {
+-      await displayController.initialize();
+-    } catch (error) {
+-      TAHtml.log("Unable to initialize display controller: " + String(error));
+-      return;
+-    }
++    await displayController.initialize();
+ 
+     const gpsController = new TAHtml.GpsController({
+-      socketUrl: flavor.gpsWebSocket,
+-      isEnabled:
+-        systemConfiguration
+-          ? TAHtml.utils.toInt(systemConfiguration["persist.tesla-android.gps.is_active"], 1) === 1
+-          : true,
++      websocketUrl: flavor.gpsWebSocket,
++      enabled: TAHtml.utils.toInt(systemConfiguration["persist.tesla-android.gps.is_active"], 0) === 1,
+     });
+     gpsController.initialize();
+ 
+@@ -203,63 +125,22 @@
+       touchscreenController.restartSocket();
+     });
+ 
+-    const releaseNotesController = new TAHtml.ReleaseNotesController({
+-      versionsContainer: elements.releaseVersions,
+-      detailsContainer: elements.releaseDetails,
+-    });
+-
+     const homeController = new TAHtml.HomeController({
+       apiClient,
+       audioController,
+       audioButton: elements.homeAudioButton,
+-      updateButton: elements.homeUpdateButton,
+-      settingsButton: elements.homeSettingsButton,
+-      onSettingsRequested: () => {
+-        if (shellController) {
+-          shellController.setPage("about");
+-        }
+-      },
++      updateButton: null,
++      settingsButton: null,
++      onSettingsRequested: null,
+     });
+ 
+-    const settingsController = new TAHtml.SettingsController({
+-      apiClient,
+-      displayController,
+-      gpsController,
+-      audioController,
+-      flavor,
+-      sidebar: elements.settingsSidebar,
+-      content: elements.settingsContent,
+-      banner: elements.settingsBanner,
+-      bannerText: elements.settingsBannerText,
+-      bannerAction: elements.settingsBannerAction,
+-      onSystemConfigurationChanged: (configuration) => {
+-        homeController.applySystemConfiguration(configuration);
+-        gpsController.setEnabled(
+-          TAHtml.utils.toInt(configuration["persist.tesla-android.gps.is_active"], 1) === 1,
+-        );
+-      },
+-    });
+-    await settingsController.initialize();
+-
+     shellController = new TAHtml.ShellController({
+       apiClient,
+       displayController,
+-      settingsController,
+-      releaseNotesController,
+       homeShell: elements.homeShell,
+-      panelShell: elements.panelShell,
+-      panelViews: {
+-        about: elements.pageAbout,
+-        releaseNotes: elements.pageReleaseNotes,
+-        donations: elements.pageDonations,
+-        settings: elements.pageSettings,
+-      },
+-      appTitle: elements.appTitle,
+-      navButtons: elements.navButtons,
+       connectivityBanner: elements.connectivityBanner,
+       connectivityBannerText: elements.connectivityBannerText,
+     });
+-
+     shellController.initialize();
+ 
+     await homeController.initialize(systemConfiguration || {});
+diff --git a/services/lighttpd/www-default/beta/js/core/shared.js b/services/lighttpd/www-default/beta/js/core/shared.js
+index cc7d6cd..6d8c09b 100644
+--- a/services/lighttpd/www-default/beta/js/core/shared.js
++++ b/services/lighttpd/www-default/beta/js/core/shared.js
+@@ -4,12 +4,12 @@
+   const TAHtml = (global.TAHtml = global.TAHtml || {});
+ 
+   TAHtml.constants = {
+-    APP_VERSION: "2026.6.1",
++    APP_VERSION: "0.1.5-beta",
+     DISPLAY_PREF_KEYS: [
+       "DisplayRepository_isPrimaryDisplaySharedPreferencesKey",
+       "flutter.DisplayRepository_isPrimaryDisplaySharedPreferencesKey",
+     ],
+-    DEFAULT_NON_RESPONSIVE_SIZE: { width: 1088, height: 832 },
++    DEFAULT_NON_RESPONSIVE_SIZE: { width: 1440, height: 1080 },
+     RESIZE_COOLDOWN_MS: 1000,
+     TOUCH_SLOT_COUNT: 10,
+     DISPLAY_RENDERERS: [
+@@ -52,13 +52,18 @@
+   };
+ 
+   TAHtml.createFlavor = function createFlavor() {
++    const loc = global.location || {};
++    const host = loc.host && loc.hostname !== "localhost" ? loc.host : "tesladroid.eu";
++    const isHttps = loc.protocol === "https:";
++    const httpProto = isHttps ? "https://" : "http://";
++    const wsProto = isHttps ? "wss://" : "ws://";
+     return {
+-      domain: "device.teslaandroid.com",
+-      apiBaseUrl: "https://device.teslaandroid.com/api",
+-      audioWebSocket: "wss://device.teslaandroid.com/sockets/audio",
+-      displayWebSocket: "wss://device.teslaandroid.com/sockets/display",
+-      gpsWebSocket: "wss://device.teslaandroid.com/sockets/gps",
+-      touchscreenWebSocket: "wss://device.teslaandroid.com/sockets/touchscreen",
++      domain: host,
++      apiBaseUrl: httpProto + host + "/api",
++      audioWebSocket: wsProto + host + "/sockets/audio",
++      displayWebSocket: wsProto + host + "/sockets/display",
++      gpsWebSocket: wsProto + host + "/sockets/gps",
++      touchscreenWebSocket: wsProto + host + "/sockets/touchscreen",
+     };
+   };
+ 
+diff --git a/services/lighttpd/www-default/beta/js/home/home-controller.js b/services/lighttpd/www-default/beta/js/home/home-controller.js
+index 3195b44..6a28934 100644
+--- a/services/lighttpd/www-default/beta/js/home/home-controller.js
++++ b/services/lighttpd/www-default/beta/js/home/home-controller.js
+@@ -82,7 +82,7 @@
+         this._refreshAudioButton();
+       });
+ 
+-      this.updateButton.addEventListener("click", async () => {
++      if (this.updateButton) this.updateButton.addEventListener("click", async () => {
+         if (!this.isUpdateAvailable && !this.forceShowUpdateButtonPreview) {
+           return;
+         }
+@@ -93,7 +93,7 @@
+         }
+       });
+ 
+-      this.settingsButton.addEventListener("click", () => {
++      if (this.settingsButton) this.settingsButton.addEventListener("click", () => {
+         if (typeof this.onSettingsRequested === "function") {
+           this.onSettingsRequested();
+         }
+@@ -121,7 +121,7 @@
+ 
+     _refreshUpdateButton() {
+       const shouldShow = this.isUpdateAvailable || this.forceShowUpdateButtonPreview;
+-      this.updateButton.hidden = !shouldShow;
++      if (this.updateButton) this.updateButton.hidden = !shouldShow;
+       if (!shouldShow) {
+         return;
+       }
+diff --git a/services/lighttpd/www-default/beta/js/shell/shell-controller.js b/services/lighttpd/www-default/beta/js/shell/shell-controller.js
+index 11107ef..783e43b 100644
+--- a/services/lighttpd/www-default/beta/js/shell/shell-controller.js
++++ b/services/lighttpd/www-default/beta/js/shell/shell-controller.js
+@@ -7,36 +7,21 @@
+     constructor(options) {
+       this.apiClient = options.apiClient;
+       this.displayController = options.displayController;
+-      this.settingsController = options.settingsController;
+-      this.releaseNotesController = options.releaseNotesController;
+-
+       this.homeShell = options.homeShell;
+-      this.panelShell = options.panelShell;
+-      this.panelViews = options.panelViews;
+-      this.appTitle = options.appTitle;
+-      this.navButtons = options.navButtons;
+       this.connectivityBanner = options.connectivityBanner;
+       this.connectivityBannerText = options.connectivityBannerText || null;
+ 
+-      this.currentPage = "home";
+       this.connectivityState = "backendAccessible";
+       this._timersStarted = false;
+       this._connectivityCheckInFlight = false;
+       this._requestedConnectivityTimerId = null;
+       this._connectivityMessage =
+-        "Connection with Tesla Android services lost. The app will restart when it comes back.";
+-
+-      this.pageTitles = {
+-        about: "About",
+-        releaseNotes: "Release Notes",
+-        donations: "Donations",
+-        settings: "Settings",
+-      };
++        "Connection with TeslaPi5Droid services lost. Reconnecting automatically...";
+     }
+ 
+     initialize() {
+-      this._wireNav();
+-      this.setPage("home");
++      if (this.homeShell) this.homeShell.hidden = false;
++      if (this.displayController) this.displayController.setPaused(false);
+       this._startConnectivityObservers();
+     }
+ 
+@@ -44,127 +29,52 @@
+       if (this._requestedConnectivityTimerId !== null) {
+         global.clearTimeout(this._requestedConnectivityTimerId);
+       }
+-
+       this._requestedConnectivityTimerId = global.setTimeout(() => {
+         this._requestedConnectivityTimerId = null;
+         void this._checkConnectivity();
+-      }, 120);
+-    }
+-
+-    setPage(pageId) {
+-      this.currentPage = pageId;
+-      const isHome = pageId === "home";
+-
+-      this.homeShell.hidden = !isHome;
+-      this.panelShell.hidden = isHome;
+-      this.displayController.setPaused(!isHome);
+-
+-      this._renderNavSelection(pageId);
+-
+-      if (isHome) {
+-        return;
+-      }
+-
+-      this.appTitle.textContent = this.pageTitles[pageId] || "";
+-
+-      this._hideAllPanelViews();
+-      if (pageId === "about") {
+-        this.panelViews.about.hidden = false;
+-      } else if (pageId === "releaseNotes") {
+-        this.panelViews.releaseNotes.hidden = false;
+-        this.releaseNotesController.render();
+-      } else if (pageId === "donations") {
+-        this.panelViews.donations.hidden = false;
+-      } else if (pageId === "settings") {
+-        this.panelViews.settings.hidden = false;
+-        void this.settingsController.setActiveSection(this.settingsController.activeSectionId);
+-      }
+-    }
+-
+-    _wireNav() {
+-      for (let index = 0; index < this.navButtons.length; index += 1) {
+-        const button = this.navButtons[index];
+-        button.addEventListener("click", () => {
+-          const targetPage = button.getAttribute("data-page");
+-          if (targetPage) {
+-            this.setPage(targetPage);
+-          }
+-        });
+-      }
+-    }
+-
+-    _renderNavSelection(pageId) {
+-      for (let index = 0; index < this.navButtons.length; index += 1) {
+-        const button = this.navButtons[index];
+-        const targetPage = button.getAttribute("data-page");
+-        if (targetPage === pageId) {
+-          button.classList.add("active");
+-        } else {
+-          button.classList.remove("active");
+-        }
+-      }
+-    }
+-
+-    _hideAllPanelViews() {
+-      this.panelViews.about.hidden = true;
+-      this.panelViews.releaseNotes.hidden = true;
+-      this.panelViews.donations.hidden = true;
+-      this.panelViews.settings.hidden = true;
++      }, 150);
+     }
+ 
+     _startConnectivityObservers() {
+-      if (this._timersStarted) {
+-        return;
+-      }
++      if (this._timersStarted) return;
+       this._timersStarted = true;
+-
+-      this.requestConnectivityCheck("startup");
+-
++      global.addEventListener("online", () => this.requestConnectivityCheck("online"));
++      global.addEventListener("offline", () => this._setConnectivityState("backendUnreachable"));
+       global.setInterval(() => {
+-        if (this.connectivityState === "backendAccessible") {
+-          this.requestConnectivityCheck("periodic_online");
+-        }
+-      }, 30000);
+-
+-      global.setInterval(() => {
+-        if (this.connectivityState !== "backendAccessible") {
+-          this.requestConnectivityCheck("periodic_offline");
+-        }
++        void this._checkConnectivity();
+       }, 5000);
+     }
+ 
+     async _checkConnectivity() {
+-      if (this._connectivityCheckInFlight) {
+-        return;
+-      }
+-
++      if (this._connectivityCheckInFlight) return;
+       this._connectivityCheckInFlight = true;
+       try {
+-        await this.apiClient.fetchHealthCheck();
+-        this._onConnectivitySuccess();
+-      } catch (_error) {
+-        this._onConnectivityFailure();
++        const resp = await this.apiClient.fetchHealthCheck();
++        if (resp && resp.ok) {
++          this._setConnectivityState("backendAccessible");
++        } else {
++          this._setConnectivityState("backendUnreachable");
++        }
++      } catch (_) {
++        this._setConnectivityState("backendUnreachable");
+       } finally {
+         this._connectivityCheckInFlight = false;
+       }
+     }
+ 
+-    _onConnectivityFailure() {
+-      this.connectivityState = "backendUnreachable";
+-      this.connectivityBanner.hidden = false;
+-      if (this.connectivityBannerText) {
++    _setConnectivityState(nextState) {
++      const prevState = this.connectivityState;
++      this.connectivityState = nextState;
++      const unreachable = nextState !== "backendAccessible";
++      if (this.connectivityBanner) {
++        this.connectivityBanner.hidden = !unreachable;
++      }
++      if (this.connectivityBannerText && unreachable) {
+         this.connectivityBannerText.textContent = this._connectivityMessage;
+-      } else {
+-        this.connectivityBanner.textContent = this._connectivityMessage;
+       }
+-    }
+-
+-    _onConnectivitySuccess() {
+-      if (this.connectivityState === "backendUnreachable") {
++      if (prevState !== "backendAccessible" && nextState === "backendAccessible") {
+         global.location.reload();
+       }
+-      this.connectivityState = "backendAccessible";
+-      this.connectivityBanner.hidden = true;
+     }
+   }
+ 
+diff --git a/services/lighttpd/www-redirect/index.html b/services/lighttpd/www-redirect/index.html
+index 180c058..1dea659 100644
+--- a/services/lighttpd/www-redirect/index.html
++++ b/services/lighttpd/www-redirect/index.html
+@@ -59,12 +59,12 @@
+     </style>
+     <script type="text/javascript">
+         setTimeout(function(){
+-            window.location.href = 'https://fullscreen.device.teslaandroid.com';
++            window.location.href = 'https://fullscreen.tesladroid.eu';
+         }, 3000);
+     </script>
+ </head>
+ <body>
+-    <a href="https://fullscreen.device.teslaandroid.com"><button>Go to fullscreen.device.teslaandroid.com</button></a>
+-    <p class="bottom-text">Press the button if the Tesla Android app did not launch automatically</p>
++    <a href="https://fullscreen.tesladroid.eu"><button>Go to fullscreen.tesladroid.eu</button></a>
++    <p class="bottom-text">Press the button if the TeslaPi5Droid app did not launch automatically</p>
+ </body>
+ </html>
 diff --git a/signing/ota.x509.pem b/signing/ota.x509.pem
 new file mode 100644
 index 0000000..d6f555f
@@ -93,7 +1048,7 @@ index 0000000..d6f555f
 +s4sWSp9VEXdT3L6L/A0F0PI=
 +-----END CERTIFICATE-----
 diff --git a/vendor.mk b/vendor.mk
-index d801089..8933484 100755
+index d801089..faa6ed7 100755
 --- a/vendor.mk
 +++ b/vendor.mk
 @@ -3,18 +3,18 @@
@@ -101,7 +1056,7 @@ index d801089..8933484 100755
  
  PRODUCT_PROPERTY_OVERRIDES += \
 -    ro.tesla-android.build.version=2026.22.1 \
-+    ro.tesla-android.build.version=0.1.4-alpha \
++    ro.tesla-android.build.version=0.1.5-beta \
  
  ################################################################################
  
@@ -109,7 +1064,7 @@ index d801089..8933484 100755
  
  PRODUCT_PROPERTY_OVERRIDES += \
 -    persist.tesla-android.releasetype=RELEASE \
-+    persist.tesla-android.releasetype=ALPHA \
++    persist.tesla-android.releasetype=BETA \
  
  #PRODUCT_DEFAULT_DEV_CERTIFICATE := $(LOCAL_PATH)/signing/releasekey
 -PRODUCT_OTA_PUBLIC_KEYS := $(LOCAL_PATH)/signing/platform
@@ -144,7 +1099,7 @@ index d801089..8933484 100755
      persist.tesla-android.virtual-display.resolutionPreset=0 \
      persist.tesla-android.virtual-display.renderer=0 \
      persist.tesla-android.virtual-display.is-rear-display-enabled=0 \
-@@ -366,3 +366,10 @@ PRODUCT_PROPERTY_OVERRIDES += \
+@@ -366,3 +366,13 @@ PRODUCT_PROPERTY_OVERRIDES += \
  
  PRODUCT_PROPERTY_OVERRIDES += \
      persist.waydroid.fake_wifi=* \
@@ -155,6 +1110,9 @@ index d801089..8933484 100755
 +
 +PRODUCT_COPY_FILES += \
 +    $(LOCAL_PATH)/permissions/privapp-permissions-wallpaperpicker2.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/privapp-permissions-wallpaperpicker2.xml
++
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/services/lighttpd/ensure_tls_cert.sh:$(TARGET_COPY_OUT_VENDOR)/etc/ensure_tls_cert.sh
 -- 
 2.43.0
 

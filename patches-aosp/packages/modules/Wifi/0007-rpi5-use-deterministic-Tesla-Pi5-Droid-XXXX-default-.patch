@@ -1,0 +1,46 @@
+From 6f3b680e7619aafc74a40e51a490fd2ea731b7d5 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:12:51 +0000
+Subject: [PATCH] rpi5: use deterministic Tesla Pi5 Droid XXXX default hotspot
+ SSID
+
+Change-Id: Ic62c806a07035386f741753e341a3ea857fb774a
+---
+ .../com/android/server/wifi/WifiApConfigStore.java | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/service/java/com/android/server/wifi/WifiApConfigStore.java b/service/java/com/android/server/wifi/WifiApConfigStore.java
+index 4265e18..22659bb 100644
+--- a/service/java/com/android/server/wifi/WifiApConfigStore.java
++++ b/service/java/com/android/server/wifi/WifiApConfigStore.java
+@@ -384,7 +384,7 @@ public class WifiApConfigStore {
+         SoftApConfiguration.Builder configBuilder = new SoftApConfiguration.Builder();
+         configBuilder.setBand(generateDefaultBand(mContext));
+         configBuilder.setSsid(mContext.getResources().getString(
+-                R.string.wifi_tether_configure_ssid_default) + "_" + getRandomIntForDefaultSsid());
++                R.string.wifi_tether_configure_ssid_default) + " " + getDeterministicOrRandomSsidDigits());
+         try {
+             if (ApConfigUtil.isWpa3SaeSupported(mContext)) {
+                 configBuilder.setPassphrase(getDefaultPassword(),
+@@ -419,6 +419,18 @@ public class WifiApConfigStore {
+         return configBuilder.build();
+     }
+ 
++    private static int getDeterministicOrRandomSsidDigits() {
++        String serial = android.os.SystemProperties.get("ro.boot.serialno", "");
++        if (serial != null && serial.length() >= 4) {
++            try {
++                int tail = Integer.parseInt(serial.substring(serial.length() - 4), 16);
++                return (tail % 9000) + 1000;
++            } catch (NumberFormatException ignored) {
++            }
++        }
++        return getRandomIntForDefaultSsid();
++    }
++
+     private static int getRandomIntForDefaultSsid() {
+         Random random = new Random();
+         return random.nextInt((RAND_SSID_INT_MAX - RAND_SSID_INT_MIN) + 1) + RAND_SSID_INT_MIN;
+-- 
+2.43.0
+

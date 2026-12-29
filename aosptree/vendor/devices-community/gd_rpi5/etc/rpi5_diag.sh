@@ -1,142 +1,179 @@
 #!/vendor/bin/sh
 # ==============================================================================
-# Tesla Android - Raspberry Pi 5 Live Thermal, Power & Boot Diagnostic Tool
+# TeslaPi5Droid - System Diagnostics, Leak Detector & Patch Audit Tool
 # ==============================================================================
-# Usage:
-#   rpi5_diag.sh                 Print instant thermal/power/CPU/NVMe snapshot
-#   rpi5_diag.sh --watch [SEC]   Record CSV thermal trace (default 60s)
-#   rpi5_diag.sh --bundle        Create /data/local/tmp/rpi5_debug_bundle.tar.gz
+TS=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo "now")
+OUT_DIR="/sdcard/Download"
+REPORT="${OUT_DIR}/teslapi5droid-diag-${TS}.txt"
+ISSUES=""
+PASS_CNT=0
+WARN_CNT=0
+FAIL_CNT=0
 
-OUT_DIR="/data/local/tmp"
+add_pass() { PASS_CNT=$((PASS_CNT + 1)); echo "[PASS] $1"; }
+add_warn() { WARN_CNT=$((WARN_CNT + 1)); echo "[WARN] $1"; ISSUES="${ISSUES}\n- [WARN] $1"; }
+add_fail() { FAIL_CNT=$((FAIL_CNT + 1)); echo "[FAIL] $1"; ISSUES="${ISSUES}\n- [FAIL] $1"; }
 
-read_or_na() {
-    if [ -r "$1" ]; then
-        cat "$1" 2>/dev/null
-    else
-        echo "N/A"
-    fi
+run_audit() {
+echo "=================================================================="
+echo " TeslaPi5Droid Diagnostics & Patch Audit  ($(date 2>/dev/null))"
+echo "=================================================================="
+
+VER=$(getprop ro.tesla-android.build.version)
+REL=$(getprop persist.tesla-android.releasetype)
+SLOT=$(getprop ro.boot.slot_suffix)
+BDEV=$(getprop ro.boot.boot_devices)
+MODEL=$(getprop ro.product.model)
+DNAME=$(settings get global device_name 2>/dev/null)
+UPTIME=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+echo "Build:   ${VER} (${REL}) | Model: ${MODEL} | Name: ${DNAME}"
+echo "Boot:    slot=${SLOT} | bootdev=${BDEV} | uptime=${UPTIME}s"
+echo ""
+
+echo "--- 1. THERMAL, POWER & THROTTLE HEALTH ---"
+SOC_MC=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0)
+SOC_C=$((SOC_MC / 1000))
+NVME_MC=$(cat /sys/class/nvme/nvme0/hwmon*/temp1_input 2>/dev/null || echo 0)
+NVME_C=$((NVME_MC / 1000))
+FAN_ST=$(cat /sys/class/thermal/cooling_device0/cur_state 2>/dev/null || echo "?")
+FAN_RPM=$(cat /sys/devices/platform/cooling_fan/hwmon/hwmon*/fan1_input 2>/dev/null || echo "?")
+CUR_F=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null || echo 0)
+MAX_F=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null || echo 0)
+UCLAMP=$(cat /proc/sys/kernel/sched_util_clamp_min_rt_default 2>/dev/null || echo "?")
+THROT=$(cat /sys/devices/platform/soc/soc:firmware/get_throttled 2>/dev/null || echo "0")
+TM_PROF=$(getprop sys.rpi5.thermal.active_profile)
+TM_ST=$(getprop sys.rpi5.thermal.state)
+echo "SoC: ${SOC_C}C | NVMe: ${NVME_C}C | Fan: Stage ${FAN_ST}/4 (${FAN_RPM} RPM)"
+echo "CPU: $((CUR_F/1000))/$((MAX_F/1000)) MHz | uclamp_rt=${UCLAMP} | Profile=${TM_PROF} (${TM_ST}) | get_throttled=0x${THROT}"
+
+if [ "${THROT}" = "0" ] || [ "${THROT}" = "0x0" ]; then
+    add_pass "Firmware throttle/undervoltage flags clean (0x0)"
+else
+    add_warn "Firmware get_throttled=0x${THROT} (bit0/16=undervoltage, bit2/18=throttled, bit3/19=soft-temp)"
+fi
+if [ "${SOC_C}" -ge 75 ]; then
+    add_fail "SoC temperature high (${SOC_C}C >= 75C)"
+elif [ "${SOC_C}" -ge 65 ]; then
+    add_warn "SoC temperature warm (${SOC_C}C)"
+else
+    add_pass "SoC temperature nominal (${SOC_C}C)"
+fi
+if [ "${NVME_C}" -ge 70 ]; then
+    add_warn "NVMe SSD running hot (${NVME_C}C)"
+elif [ "${NVME_C}" -gt 0 ]; then
+    add_pass "NVMe SSD temperature healthy (${NVME_C}C)"
+fi
+
+echo ""
+echo "--- 2. DISPLAY & VIRTUAL STREAMING ---"
+WMSZ=$(wm size 2>/dev/null | head -n 1)
+WMDEN=$(wm density 2>/dev/null | tail -n 1)
+VD_SVC=$(getprop init.svc.tesla-android-virtual-display)
+VD_Q=$(getprop persist.tesla-android.virtual-display.quality)
+VD_FPS=$(getprop persist.tesla-android.virtual-display.max_fps)
+echo "${WMSZ} | ${WMDEN} | virtual-display=${VD_SVC} | quality=${VD_Q} | max_fps=${VD_FPS}"
+if [ "${VD_SVC}" = "running" ]; then
+    add_pass "tesla-android-virtual-display running"
+else
+    add_fail "tesla-android-virtual-display is ${VD_SVC}"
+fi
+
+echo ""
+echo "--- 3. CONNECTIVITY (WI-FI, DNS, HTTPS, 4G, BT/BLE, GPS) ---"
+if ip -brief addr show wlan0 2>/dev/null | grep -q "172.16.0.1"; then
+    add_pass "Wi-Fi hotspot wlan0 UP (172.16.0.1/24)"
+else
+    add_fail "Wi-Fi hotspot wlan0 not bound to 172.16.0.1"
+fi
+if ps -ef 2>/dev/null | grep -q "[d]nsmasq.*tesladroid.eu"; then
+    add_pass "dnsmasq serving tesladroid.eu DNS interception"
+else
+    add_warn "dnsmasq not running or missing tesladroid.eu mapping"
+fi
+if [ "$(getprop init.svc.lighttpd)" = "running" ]; then
+    add_pass "lighttpd HTTP/HTTPS server running"
+else
+    add_fail "lighttpd is not running"
+fi
+if [ -s /data/vendor/tesla-android/tls/fullchain.pem ]; then
+    add_pass "TLS certificate present in /data/vendor/tesla-android/tls"
+else
+    add_warn "No TLS certificate in /data/vendor/tesla-android/tls"
+fi
+if [ -d /sys/class/bluetooth/hci0 ]; then
+    add_pass "Bluetooth/BLE controller hci0 present"
+else
+    add_fail "Bluetooth controller hci0 missing"
+fi
+if [ "$(getprop init.svc.vendor.gnss-2-0)" = "running" ] && [ "$(getprop init.svc.tesla-android-virtual-gnss)" = "running" ]; then
+    add_pass "Virtual GNSS HAL and WebSocket relay running"
+else
+    add_warn "Virtual GNSS service not running"
+fi
+if ip -brief addr show eth1 2>/dev/null | grep -q "eth1"; then
+    echo "4G USB Modem (eth1): $(ip -brief addr show eth1 2>/dev/null)"
+fi
+
+echo ""
+echo "--- 4. PERFORMANCE, MEMORY & LEAK CHECKS ---"
+MEM_AVAIL=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+SWAP_USED=$(awk '/SwapTotal/{t=$2} /SwapFree/{f=$2} END{print int((t-f)/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+echo "MemAvailable: ${MEM_AVAIL} MB | ZRAM/Swap Used: ${SWAP_USED} MB"
+if [ "${MEM_AVAIL}" -lt 400 ]; then
+    add_warn "Low available memory (${MEM_AVAIL} MB < 400 MB)"
+else
+    add_pass "Healthy available memory (${MEM_AVAIL} MB)"
+fi
+echo "Top 5 CPU processes:"
+ps -A -o pid,pcpu,rss,args --sort=-pcpu 2>/dev/null | head -n 6
+echo "Top 5 RAM (RSS KB) processes:"
+ps -A -o pid,rss,pcpu,args --sort=-rss 2>/dev/null | head -n 6
+
+echo ""
+echo "--- 5. CRASHES, ANRS & KERNEL ERRORS ---"
+TOMBS=$(ls /data/tombstones/tombstone_* 2>/dev/null | wc -l)
+ANRS=$(ls /data/anr/anr_* 2>/dev/null | wc -l)
+FATALS=$(logcat -d 2>/dev/null | grep -c "FATAL EXCEPTION" || echo 0)
+echo "Tombstones: ${TOMBS} | ANR traces: ${ANRS} | Logcat FATAL EXCEPTIONs: ${FATALS}"
+if [ "${FATALS}" -gt 0 ]; then
+    add_warn "${FATALS} Java FATAL EXCEPTION(s) in logcat"
+    logcat -d 2>/dev/null | grep -E "FATAL EXCEPTION|Process: |Caused by:" | tail -n 12
+else
+    add_pass "Zero Java FATAL EXCEPTIONs in logcat"
+fi
+if [ "${TOMBS}" -gt 0 ]; then
+    add_warn "${TOMBS} native crash tombstone(s) in /data/tombstones/"
+fi
+KERRS=$(dmesg 2>/dev/null | grep -iE "probe of .* failed|unable to register|Direct firmware load .* failed|err=-110|I/O error" | tail -n 8)
+if [ -n "${KERRS}" ]; then
+    add_warn "Kernel probe/firmware/IO errors detected in dmesg"
+    echo "${KERRS}"
+else
+    add_pass "No kernel probe/firmware/IO errors in dmesg"
+fi
+
+echo ""
+echo "--- 6. STORAGE & SELINUX AUDIT SUMMARY ---"
+df -h /data 2>/dev/null | tail -n 1
+AVC_CNT=$(dmesg 2>/dev/null | grep -c "avc:  denied" || echo 0)
+echo "Kernel AVC denials count: ${AVC_CNT} (top 5 unique):"
+dmesg 2>/dev/null | grep "avc:  denied" | sed -E 's/.*comm="([^"]+)".*tclass=([^ ]+).*/  \1 -> \2/' | sort | uniq -c | sort -nr | head -n 5
+
+echo ""
+echo "=================================================================="
+echo " AUDIT SUMMARY: PASS=${PASS_CNT}  WARN=${WARN_CNT}  FAIL=${FAIL_CNT}"
+echo "=================================================================="
+if [ -n "${ISSUES}" ]; then
+    echo "RECOMMENDED PATCH LIST:"
+    printf "${ISSUES}\n"
+else
+    echo "All subsystems healthy - no patches required!"
+fi
 }
 
-print_snapshot() {
-    echo "================ RPi 5 Thermal & Power Snapshot ================"
-    echo "Timestamp:        $(date '+%Y-%m-%d %H:%M:%S')"
-    echo "Kernel:           $(uname -r)"
-    echo "Thermal Profile:  $(getprop persist.tesla-android.thermal.profile) (active: $(getprop sys.rpi5.thermal.active_profile))"
-    echo "Thermal State:    $(getprop sys.rpi5.thermal.state)"
-    echo "Boot Device:      $(getprop ro.boot.boot_devices)"
-
-    SOC_MC=$(read_or_na /sys/class/thermal/thermal_zone0/temp)
-    if [ "${SOC_MC}" != "N/A" ]; then
-        echo "SoC Temp:         $((SOC_MC / 1000)).$(((SOC_MC % 1000) / 100)) C (${SOC_MC} mC)"
-    else
-        echo "SoC Temp:         N/A"
-    fi
-
-    echo "--- Active Cooler / Cooling Devices ---"
-    for cdev in /sys/class/thermal/cooling_device*; do
-        [ -r "${cdev}/type" ] || continue
-        echo "  $(basename "${cdev}"): type=$(cat "${cdev}/type") cur=$(read_or_na "${cdev}/cur_state")/$(read_or_na "${cdev}/max_state")"
-    done
-    for hw in /sys/class/hwmon/hwmon*; do
-        [ -r "${hw}/name" ] || continue
-        hname=$(cat "${hw}/name")
-        if [ -r "${hw}/fan1_input" ]; then
-            echo "  Fan (${hname}): $(cat "${hw}/fan1_input") RPM (pwm=$(read_or_na "${hw}/pwm1"))"
-        fi
-        if [ -r "${hw}/temp1_input" ]; then
-            tmc=$(cat "${hw}/temp1_input")
-            echo "  Sensor (${hname}): $((tmc / 1000)).$(((tmc % 1000) / 100)) C"
-        fi
-    done
-
-    echo "--- CPU Frequency & Governor ---"
-    echo "  Governor:       $(read_or_na /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
-    echo "  Current Freq:   $(read_or_na /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq) kHz"
-    echo "  Max Cap Freq:   $(read_or_na /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq) kHz (HW max: $(read_or_na /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq) kHz)"
-    echo "  Min Freq:       $(read_or_na /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq) kHz"
-    if [ -r /sys/devices/system/cpu/cpu0/cpufreq/stats/time_in_state ]; then
-        echo "  Time-in-state (kHz ticks):"
-        sed 's/^/    /' /sys/devices/system/cpu/cpu0/cpufreq/stats/time_in_state
-    fi
-
-    echo "--- PCIe / NVMe Storage Power ---"
-    echo "  PCIe ASPM:      $(read_or_na /sys/module/pcie_aspm/parameters/policy)"
-    for pdev in /sys/bus/pci/devices/*; do
-        [ -r "${pdev}/current_link_speed" ] || continue
-        echo "  $(basename "${pdev}"): link=$(cat "${pdev}/current_link_speed") x$(read_or_na "${pdev}/current_link_width") pm=$(read_or_na "${pdev}/power/control")"
-    done
-
-    echo "--- Virtual Display Settings & Process ---"
-    getprop | grep -E "virtual-display|rpi5\.thermal" | sed 's/^/  /'
-    ps -A -o PID,USER,PCPU,RSS,ARGS 2>/dev/null | grep -E "tesla-android|surfaceflinger|mediaserver|mediacodec|lighttpd|rpi5_thermal" | sed 's/^/  /'
-
-    echo "--- Top CPU Consumers ---"
-    top -b -n 1 -m 12 2>/dev/null || top -b -n 1 2>/dev/null | head -n 20
-    echo "================================================================"
-}
-
-watch_trace() {
-    DURATION="${1:-60}"
-    CSV="${OUT_DIR}/rpi5_thermal_trace.csv"
-    echo "elapsed_s,soc_temp_mc,cpu_cur_khz,cpu_max_khz,fan_rpm,nvme_temp_mc,load1,state" > "${CSV}"
-    echo "Recording ${DURATION}s thermal trace to ${CSV}..."
-
-    FAN_NODE=""
-    NVME_NODE=""
-    for hw in /sys/class/hwmon/hwmon*; do
-        [ -r "${hw}/name" ] || continue
-        case "$(cat "${hw}/name")" in
-            *fan*) [ -r "${hw}/fan1_input" ] && FAN_NODE="${hw}/fan1_input" ;;
-            nvme*) [ -r "${hw}/temp1_input" ] && NVME_NODE="${hw}/temp1_input" ;;
-        esac
-    done
-
-    i=0
-    while [ "${i}" -lt "${DURATION}" ]; do
-        soc=$(read_or_na /sys/class/thermal/thermal_zone0/temp)
-        cur=$(read_or_na /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq)
-        cap=$(read_or_na /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq)
-        rpm="0"; [ -n "${FAN_NODE}" ] && rpm=$(read_or_na "${FAN_NODE}")
-        nvme="0"; [ -n "${NVME_NODE}" ] && nvme=$(read_or_na "${NVME_NODE}")
-        load1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)
-        st=$(getprop sys.rpi5.thermal.state)
-        line="${i},${soc},${cur},${cap},${rpm},${nvme},${load1},${st}"
-        echo "${line}" | tee -a "${CSV}"
-        i=$((i + 2))
-        sleep 2
-    done
-    echo "Trace saved to ${CSV}"
-}
-
-create_bundle() {
-    STAGE="${OUT_DIR}/rpi5_diag_stage"
-    BUNDLE="${OUT_DIR}/rpi5_debug_bundle.tar.gz"
-    rm -rf "${STAGE}" "${BUNDLE}"
-    mkdir -p "${STAGE}"
-
-    print_snapshot > "${STAGE}/snapshot.txt" 2>&1
-    dmesg > "${STAGE}/dmesg.txt" 2>&1
-    logcat -d -t 2000 > "${STAGE}/logcat.txt" 2>&1
-    getprop > "${STAGE}/getprop.txt" 2>&1
-    dumpsys cpuinfo > "${STAGE}/dumpsys_cpuinfo.txt" 2>&1
-    dumpsys SurfaceFlinger --latency > "${STAGE}/surfaceflinger_latency.txt" 2>&1
-    cat /proc/interrupts > "${STAGE}/interrupts.txt" 2>&1
-    cat /proc/meminfo > "${STAGE}/meminfo.txt" 2>&1
-    [ -f "${OUT_DIR}/rpi5_thermal_trace.csv" ] && cp "${OUT_DIR}/rpi5_thermal_trace.csv" "${STAGE}/"
-
-    tar -czf "${BUNDLE}" -C "${STAGE}" .
-    rm -rf "${STAGE}"
-    echo "Debug bundle ready: ${BUNDLE}"
-}
-
-case "$1" in
-    --watch)
-        watch_trace "$2"
-        ;;
-    --bundle)
-        create_bundle
-        ;;
-    *)
-        print_snapshot
-        ;;
-esac
+if [ -d "${OUT_DIR}" ] && [ -w "${OUT_DIR}" ]; then
+    run_audit | tee "${REPORT}"
+    echo "Saved report to: ${REPORT}"
+else
+    run_audit
+fi

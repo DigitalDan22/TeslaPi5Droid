@@ -1,0 +1,467 @@
+From 46e8cd0ee1aced7cee1d5b4b16e6c0747be79418 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:12:54 +0000
+Subject: [PATCH] rpi5: add native TeslaPi5Droid Settings & Diagnostics and
+ hide MDN/Owner on About
+
+Change-Id: Id370fd4747d02ecc5c30bb18ccb9d1976bf8d4a2
+---
+ res/values/config.xml                         |   4 +-
+ res/values/teslapi5droid_strings.xml          |  50 ++++
+ res/xml/teslapi5droid_settings.xml            |  72 ++++++
+ res/xml/top_level_settings.xml                |   9 +
+ .../core/gateway/SettingsGateway.java         |   2 +
+ .../TeslaPi5DroidSettingsFragment.java        | 243 ++++++++++++++++++
+ 6 files changed, 378 insertions(+), 2 deletions(-)
+ create mode 100644 res/values/teslapi5droid_strings.xml
+ create mode 100644 res/xml/teslapi5droid_settings.xml
+ create mode 100644 src/com/android/settings/teslapi5droid/TeslaPi5DroidSettingsFragment.java
+
+diff --git a/res/values/config.xml b/res/values/config.xml
+index 6c2f4e3..02f301b 100755
+--- a/res/values/config.xml
++++ b/res/values/config.xml
+@@ -245,7 +245,7 @@
+     <bool name="config_show_branded_account_in_device_info">true</bool>
+ 
+     <!-- Whether or not device header widget tile should display in device info page -->
+-    <bool name="config_show_device_header_in_device_info">true</bool>
++    <bool name="config_show_device_header_in_device_info">false</bool>
+ 
+     <!-- Whether or not TopLevelSettings should force rounded icon for injected tiles -->
+     <bool name="config_force_rounded_icon_TopLevelSettings">true</bool>
+@@ -679,7 +679,7 @@
+     <bool name="config_app_battery_usage_list_enabled">true</bool>
+ 
+     <!-- Whether sim related information is visible to the end user. -->
+-    <bool name="config_show_sim_info">true</bool>
++    <bool name="config_show_sim_info">false</bool>
+ 
+     <!-- In the case of receiving both help and progress message, display progress message. -->
+     <bool name="enrollment_progress_priority_over_help">false</bool>
+diff --git a/res/values/teslapi5droid_strings.xml b/res/values/teslapi5droid_strings.xml
+new file mode 100644
+index 0000000..4761066
+--- /dev/null
++++ b/res/values/teslapi5droid_strings.xml
+@@ -0,0 +1,50 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="teslapi5droid_settings_title">TeslaPi5Droid</string>
++    <string name="teslapi5droid_settings_summary">Display, cooling, audio, GPS &amp; diagnostics</string>
++    <string name="menu_key_teslapi5droid" translatable="false">top_level_teslapi5droid</string>
++
++    <string-array name="tp5_quality_entries">
++        <item>70 (Low bandwidth)</item>
++        <item>80 (Balanced)</item>
++        <item>85 (Recommended)</item>
++        <item>90 (High sharpness)</item>
++        <item>95 (Maximum)</item>
++    </string-array>
++    <string-array name="tp5_quality_values" translatable="false">
++        <item>70</item>
++        <item>80</item>
++        <item>85</item>
++        <item>90</item>
++        <item>95</item>
++    </string-array>
++
++    <string-array name="tp5_renderer_entries">
++        <item>Motion JPEG (Lowest CPU / Heat)</item>
++        <item>H.264 WebCodecs (Lower Wi-Fi Bandwidth)</item>
++    </string-array>
++    <string-array name="tp5_renderer_values" translatable="false">
++        <item>0</item>
++        <item>1</item>
++    </string-array>
++
++    <string-array name="tp5_fps_entries">
++        <item>30 FPS (Recommended / Cooler)</item>
++        <item>60 FPS</item>
++    </string-array>
++    <string-array name="tp5_fps_values" translatable="false">
++        <item>30</item>
++        <item>60</item>
++    </string-array>
++
++    <string-array name="tp5_thermal_entries">
++        <item>Cool (1.5&#8211;1.8 GHz, hot cabin)</item>
++        <item>Balanced (1.5&#8211;2.0 GHz, recommended)</item>
++        <item>Performance (1.5&#8211;2.4 GHz)</item>
++    </string-array>
++    <string-array name="tp5_thermal_values" translatable="false">
++        <item>cool</item>
++        <item>balanced</item>
++        <item>performance</item>
++    </string-array>
++</resources>
+diff --git a/res/xml/teslapi5droid_settings.xml b/res/xml/teslapi5droid_settings.xml
+new file mode 100644
+index 0000000..8878c98
+--- /dev/null
++++ b/res/xml/teslapi5droid_settings.xml
+@@ -0,0 +1,72 @@
++<?xml version="1.0" encoding="utf-8"?>
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    android:key="teslapi5droid_settings_screen"
++    android:title="@string/teslapi5droid_settings_title">
++
++    <PreferenceCategory android:title="Live Raspberry Pi 5 Telemetry">
++        <Preference
++            android:key="tp5_telemetry"
++            android:title="Hardware Status (tap to refresh)"
++            android:summary="Loading telemetry..." />
++    </PreferenceCategory>
++
++    <PreferenceCategory android:title="Car Display &amp; Streaming">
++        <ListPreference
++            android:key="tp5_quality"
++            android:title="Image Quality"
++            android:entries="@array/tp5_quality_entries"
++            android:entryValues="@array/tp5_quality_values"
++            android:defaultValue="85" />
++        <ListPreference
++            android:key="tp5_renderer"
++            android:title="Video Renderer"
++            android:entries="@array/tp5_renderer_entries"
++            android:entryValues="@array/tp5_renderer_values"
++            android:defaultValue="0" />
++        <ListPreference
++            android:key="tp5_max_fps"
++            android:title="Stream Frame Rate"
++            android:entries="@array/tp5_fps_entries"
++            android:entryValues="@array/tp5_fps_values"
++            android:defaultValue="30" />
++    </PreferenceCategory>
++
++    <PreferenceCategory android:title="Thermal &amp; Active Cooling">
++        <ListPreference
++            android:key="tp5_thermal_profile"
++            android:title="Thermal Profile"
++            android:entries="@array/tp5_thermal_entries"
++            android:entryValues="@array/tp5_thermal_values"
++            android:defaultValue="balanced" />
++    </PreferenceCategory>
++
++    <PreferenceCategory android:title="Car Connectivity, Audio &amp; GPS">
++        <SwitchPreference
++            android:key="tp5_offline_mode"
++            android:title="Tesla Offline Mode"
++            android:summary="Keep Tesla browser active while connected to Pi Wi-Fi"
++            android:defaultValue="true" />
++        <SwitchPreference
++            android:key="tp5_browser_audio"
++            android:title="Browser Audio Relay"
++            android:summary="Stream Android audio through the Tesla browser"
++            android:defaultValue="false" />
++        <SwitchPreference
++            android:key="tp5_virtual_gps"
++            android:title="Car Browser Virtual GPS"
++            android:summary="Feed live GPS coordinates from https://tesladroid.eu into Android"
++            android:defaultValue="true" />
++    </PreferenceCategory>
++
++    <PreferenceCategory android:title="Diagnostics &amp; System Updates">
++        <Preference
++            android:key="tp5_run_diag"
++            android:title="Run System Diagnostics &amp; Patch Audit"
++            android:summary="Audit crashes, leaks, thermals, Wi-Fi, 4G, Bluetooth, GPS &amp; export report" />
++        <Preference
++            android:key="tp5_open_updater"
++            android:title="System Updates (OTA)"
++            android:summary="Check GitHub Releases for new TeslaPi5Droid updates" />
++    </PreferenceCategory>
++</PreferenceScreen>
+diff --git a/res/xml/top_level_settings.xml b/res/xml/top_level_settings.xml
+index d050a1f..22036d0 100644
+--- a/res/xml/top_level_settings.xml
++++ b/res/xml/top_level_settings.xml
+@@ -20,6 +20,15 @@
+     xmlns:settings="http://schemas.android.com/apk/res-auto"
+     android:key="top_level_settings">
+ 
++    <com.android.settings.widget.HomepagePreference
++        android:fragment="com.android.settings.teslapi5droid.TeslaPi5DroidSettingsFragment"
++        android:icon="@drawable/ic_settings_about_device"
++        android:key="top_level_teslapi5droid"
++        android:order="-160"
++        android:title="@string/teslapi5droid_settings_title"
++        android:summary="@string/teslapi5droid_settings_summary"
++        settings:highlightableMenuKey="@string/menu_key_teslapi5droid"/>
++
+     <com.android.settings.widget.HomepagePreference
+         android:fragment="com.android.settings.network.NetworkDashboardFragment"
+         android:icon="@drawable/ic_settings_wireless"
+diff --git a/src/com/android/settings/core/gateway/SettingsGateway.java b/src/com/android/settings/core/gateway/SettingsGateway.java
+index 149d1f4..dd064ba 100644
+--- a/src/com/android/settings/core/gateway/SettingsGateway.java
++++ b/src/com/android/settings/core/gateway/SettingsGateway.java
+@@ -17,6 +17,7 @@
+ package com.android.settings.core.gateway;
+ 
+ import com.android.settings.AllInOneTetherSettings;
++import com.android.settings.teslapi5droid.TeslaPi5DroidSettingsFragment;
+ import com.android.settings.DisplaySettings;
+ import com.android.settings.IccLockSettings;
+ import com.android.settings.MainClear;
+@@ -199,6 +200,7 @@ public class SettingsGateway {
+      * security exception if the fragment it needs to display is not in this list.
+      */
+     public static final String[] ENTRY_FRAGMENTS = {
++            TeslaPi5DroidSettingsFragment.class.getName(),
+             AdvancedConnectedDeviceDashboardFragment.class.getName(),
+             CreateShortcut.class.getName(),
+             BluetoothPairingDetail.class.getName(),
+diff --git a/src/com/android/settings/teslapi5droid/TeslaPi5DroidSettingsFragment.java b/src/com/android/settings/teslapi5droid/TeslaPi5DroidSettingsFragment.java
+new file mode 100644
+index 0000000..41c563c
+--- /dev/null
++++ b/src/com/android/settings/teslapi5droid/TeslaPi5DroidSettingsFragment.java
+@@ -0,0 +1,243 @@
++package com.android.settings.teslapi5droid;
++
++import android.app.AlertDialog;
++import android.app.settings.SettingsEnums;
++import android.content.Intent;
++import android.graphics.Typeface;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.SystemProperties;
++import android.widget.ScrollView;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++import androidx.preference.SwitchPreference;
++
++import com.android.settings.R;
++import com.android.settings.SettingsPreferenceFragment;
++
++import java.io.BufferedReader;
++import java.io.InputStreamReader;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++
++public class TeslaPi5DroidSettingsFragment extends SettingsPreferenceFragment {
++
++    private static final String PROP_QUALITY = "persist.tesla-android.virtual-display.quality";
++    private static final String PROP_RENDERER = "persist.tesla-android.virtual-display.renderer";
++    private static final String PROP_IS_H264 = "persist.tesla-android.virtual-display.is_h264";
++    private static final String PROP_MAX_FPS = "persist.tesla-android.virtual-display.max_fps";
++    private static final String PROP_THERMAL = "persist.tesla-android.thermal.profile";
++    private static final String PROP_OFFLINE = "persist.tesla-android.offline-mode.is_enabled";
++    private static final String PROP_AUDIO = "persist.tesla-android.browser_audio.is_enabled";
++    private static final String PROP_GPS = "persist.tesla-android.gps.is_active";
++
++    private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
++    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
++    private Preference mTelemetryPref;
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.PAGE_UNKNOWN;
++    }
++
++    @Override
++    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
++        addPreferencesFromResource(R.xml.teslapi5droid_settings);
++
++        mTelemetryPref = findPreference("tp5_telemetry");
++        if (mTelemetryPref != null) {
++            mTelemetryPref.setOnPreferenceClickListener(pref -> {
++                refreshTelemetry();
++                return true;
++            });
++            refreshTelemetry();
++        }
++
++        setupListPref("tp5_quality", PROP_QUALITY, "85", true);
++        setupRendererPref();
++        setupListPref("tp5_max_fps", PROP_MAX_FPS, "30", true);
++        setupThermalPref();
++
++        setupSwitchPref("tp5_offline_mode", PROP_OFFLINE, true);
++        setupSwitchPref("tp5_browser_audio", PROP_AUDIO, false);
++        setupSwitchPref("tp5_virtual_gps", PROP_GPS, true);
++
++        Preference diagPref = findPreference("tp5_run_diag");
++        if (diagPref != null) {
++            diagPref.setOnPreferenceClickListener(pref -> {
++                runDiagnostics();
++                return true;
++            });
++        }
++
++        Preference updPref = findPreference("tp5_open_updater");
++        if (updPref != null) {
++            updPref.setOnPreferenceClickListener(pref -> {
++                Intent intent = new Intent("android.settings.SYSTEM_UPDATE_SETTINGS");
++                try {
++                    startActivity(intent);
++                } catch (Exception e) {
++                    Toast.makeText(getContext(), "Updater not available", Toast.LENGTH_SHORT).show();
++                }
++                return true;
++            });
++        }
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        refreshTelemetry();
++    }
++
++    @Override
++    public void onDestroy() {
++        super.onDestroy();
++        mExecutor.shutdownNow();
++    }
++
++    private void refreshTelemetry() {
++        if (mTelemetryPref == null) return;
++        String ver = SystemProperties.get("ro.tesla-android.build.version", "unknown");
++        String slot = SystemProperties.get("ro.boot.slot_suffix", "");
++        String socC = SystemProperties.get("sys.rpi5.thermal.temp_c", "?");
++        String nvmeC = SystemProperties.get("sys.rpi5.thermal.nvme_temp_c", "");
++        String fanRpm = SystemProperties.get("sys.rpi5.thermal.fan_rpm", "?");
++        String state = SystemProperties.get("sys.rpi5.thermal.state", "nominal");
++        String maxKhz = SystemProperties.get("sys.rpi5.thermal.max_freq_khz", "2000000");
++        int maxMhz = 2000;
++        try {
++            maxMhz = Integer.parseInt(maxKhz) / 1000;
++        } catch (NumberFormatException ignored) {
++        }
++        StringBuilder sb = new StringBuilder();
++        sb.append("Version: ").append(ver).append(" (slot ").append(slot).append(")\n");
++        sb.append("SoC: ").append(socC).append("°C (").append(state).append(", cap ").append(maxMhz).append(" MHz)");
++        if (!nvmeC.isEmpty()) {
++            sb.append("  |  NVMe: ").append(nvmeC).append("°C");
++        }
++        sb.append("  |  Fan: ").append(fanRpm).append(" RPM");
++        mTelemetryPref.setSummary(sb.toString());
++    }
++
++    private void setupListPref(String key, String prop, String defVal, boolean restartDisplay) {
++        ListPreference pref = findPreference(key);
++        if (pref == null) return;
++        String cur = SystemProperties.get(prop, defVal);
++        if (cur.isEmpty()) cur = defVal;
++        pref.setValue(cur);
++        pref.setSummary(pref.getEntry() != null ? pref.getEntry() : cur);
++        pref.setOnPreferenceChangeListener((p, newVal) -> {
++            String val = String.valueOf(newVal);
++            SystemProperties.set(prop, val);
++            int idx = pref.findIndexOfValue(val);
++            if (idx >= 0) pref.setSummary(pref.getEntries()[idx]);
++            if (restartDisplay) {
++                restartServiceAsync("tesla-android-virtual-display");
++            }
++            return true;
++        });
++    }
++
++    private void setupRendererPref() {
++        ListPreference pref = findPreference("tp5_renderer");
++        if (pref == null) return;
++        String cur = SystemProperties.get(PROP_RENDERER, "0");
++        if (!"0".equals(cur) && !"1".equals(cur)) cur = "0";
++        pref.setValue(cur);
++        pref.setSummary(pref.getEntry());
++        pref.setOnPreferenceChangeListener((p, newVal) -> {
++            String val = String.valueOf(newVal);
++            SystemProperties.set(PROP_RENDERER, val);
++            SystemProperties.set(PROP_IS_H264, "1".equals(val) ? "1" : "0");
++            int idx = pref.findIndexOfValue(val);
++            if (idx >= 0) pref.setSummary(pref.getEntries()[idx]);
++            restartServiceAsync("tesla-android-virtual-display");
++            Toast.makeText(getContext(), "Reload browser to apply renderer change", Toast.LENGTH_SHORT).show();
++            return true;
++        });
++    }
++
++    private void setupThermalPref() {
++        ListPreference pref = findPreference("tp5_thermal_profile");
++        if (pref == null) return;
++        String cur = SystemProperties.get(PROP_THERMAL, "balanced");
++        if (cur.isEmpty()) cur = "balanced";
++        pref.setValue(cur);
++        pref.setSummary(pref.getEntry() != null ? pref.getEntry() : cur);
++        pref.setOnPreferenceChangeListener((p, newVal) -> {
++            String val = String.valueOf(newVal);
++            SystemProperties.set(PROP_THERMAL, val);
++            int idx = pref.findIndexOfValue(val);
++            if (idx >= 0) pref.setSummary(pref.getEntries()[idx]);
++            restartServiceAsync("rpi5_thermal_manager");
++            mMainHandler.postDelayed(this::refreshTelemetry, 1500);
++            return true;
++        });
++    }
++
++    private void setupSwitchPref(String key, String prop, boolean defVal) {
++        SwitchPreference pref = findPreference(key);
++        if (pref == null) return;
++        String cur = SystemProperties.get(prop, defVal ? "1" : "0");
++        pref.setChecked("1".equals(cur));
++        pref.setOnPreferenceChangeListener((p, newVal) -> {
++            boolean enabled = Boolean.TRUE.equals(newVal);
++            SystemProperties.set(prop, enabled ? "1" : "0");
++            return true;
++        });
++    }
++
++    private void restartServiceAsync(String serviceName) {
++        mExecutor.execute(() -> {
++            try {
++                SystemProperties.set("ctl.restart", serviceName);
++            } catch (Exception ignored) {
++            }
++        });
++    }
++
++    private void runDiagnostics() {
++        if (getContext() == null) return;
++        Toast.makeText(getContext(), "Running TeslaPi5Droid diagnostics...", Toast.LENGTH_SHORT).show();
++        mExecutor.execute(() -> {
++            StringBuilder output = new StringBuilder();
++            try {
++                Process proc = new ProcessBuilder("/vendor/bin/sh", "/vendor/bin/rpi5_diag.sh")
++                        .redirectErrorStream(true)
++                        .start();
++                try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream()))) {
++                    String line;
++                    while ((line = br.readLine()) != null) {
++                        output.append(line).append("\n");
++                    }
++                }
++                proc.waitFor();
++            } catch (Exception e) {
++                output.append("Diagnostics failed: ").append(e.getMessage());
++            }
++            final String reportText = output.toString();
++            mMainHandler.post(() -> {
++                if (getActivity() == null || getActivity().isFinishing()) return;
++                TextView tv = new TextView(getActivity());
++                tv.setText(reportText);
++                tv.setTypeface(Typeface.MONOSPACE);
++                tv.setTextSize(11f);
++                tv.setPadding(32, 24, 32, 24);
++                tv.setTextIsSelectable(true);
++                ScrollView sv = new ScrollView(getActivity());
++                sv.addView(tv);
++                new AlertDialog.Builder(getActivity())
++                        .setTitle("TeslaPi5Droid Diagnostics & Patch Audit")
++                        .setView(sv)
++                        .setPositiveButton(android.R.string.ok, null)
++                        .show();
++                refreshTelemetry();
++            });
++        });
++    }
++}
+-- 
+2.43.0
+

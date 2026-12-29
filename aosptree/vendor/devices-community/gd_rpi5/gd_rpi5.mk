@@ -19,7 +19,7 @@ PRODUCT_BOARD_PLATFORM := broadcom
 PRODUCT_NAME := gd_rpi5
 PRODUCT_DEVICE := gd_rpi5
 PRODUCT_BRAND := RaspberryPI
-PRODUCT_MODEL := rpi5
+PRODUCT_MODEL := Raspberry Pi 5
 PRODUCT_MANUFACTURER := RaspberryPiFoundation
 
 # Bootloader: U-Boot v2026.10 native BCM2712 (SD + PCIe/NVMe)

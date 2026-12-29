@@ -1,0 +1,33 @@
+From 7cb461c59233e783fb1f118c11be1a7b319f4b79 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:10:29 +0000
+Subject: [PATCH] rpi5: switch hotspot DNS endpoints to tesladroid.eu
+
+Change-Id: I9cec64721cc519e06aa2a103e7ed49b06b3c57f7
+---
+ server/TetherController.cpp | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/server/TetherController.cpp b/server/TetherController.cpp
+index fd175b5..40737b0 100644
+--- a/server/TetherController.cpp
++++ b/server/TetherController.cpp
+@@ -272,10 +272,11 @@ int TetherController::startTethering(bool usingLegacyDnsProxy, int num_addrs, ch
+ 
+     argVector.push_back("--address=/youtu.be/216.58.215.78");
+     argVector.push_back("--address=/www.youtu.be/216.58.215.78");
+-    argVector.push_back("--address=/fullscreen.device.teslaandroid.com/104.248.101.213");
+-    argVector.push_back("--address=/www.fullscreen.device.teslaandroid.com/104.248.101.213");
+-    argVector.push_back("--address=/device.teslaandroid.com/104.248.101.213");
+-    argVector.push_back("--address=/www.device.teslaandroid.com/104.248.101.213");
++    argVector.push_back("--address=/tesladroid.eu/104.248.101.213");
++    argVector.push_back("--address=/www.tesladroid.eu/104.248.101.213");
++    argVector.push_back("--address=/device.tesladroid.eu/104.248.101.213");
++    argVector.push_back("--address=/fullscreen.tesladroid.eu/104.248.101.213");
++    argVector.push_back("--address=/www.fullscreen.tesladroid.eu/104.248.101.213");
+ 
+     if(offlineModeEnabled == 1) {
+ 	argVector.push_back("--address=/connman.vn.tesla.services/104.248.101.213");
+-- 
+2.43.0
+

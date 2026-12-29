@@ -76,7 +76,7 @@ TARGET_USES_VULKAN = true
 # Bluetooth (CYW43455)
 PRODUCT_VENDOR_PROPERTIES += \
     bluetooth.device.class_of_device=90,2,12 \
-    bluetooth.device.default_name=Tesla Android Pi 5 \
+    bluetooth.device.default_name=Tesla Pi5 Droid \
     bluetooth.profile.asha.central.enabled=true \
     bluetooth.profile.a2dp.source.enabled=true \
     bluetooth.profile.avrcp.target.enabled=true \

@@ -1,0 +1,105 @@
+From f27de1946e86437ccfed09e6549d53181314ecc9 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 13:53:04 +0000
+Subject: [PATCH] rpi5: fix BCM2712 PCIe RC_BAR2, outbound windows, and PCIe
+ DMA range inheritance for NVMe
+
+---
+ .../mach-bcm283x/include/mach/acpi/bcm2711.h    |  4 ++--
+ drivers/core/device.c                           |  6 +++++-
+ drivers/nvme/nvme_pci.c                         |  2 +-
+ drivers/pci/pcie_brcmstb.c                      | 17 +++++++----------
+ 4 files changed, 15 insertions(+), 14 deletions(-)
+
+diff --git a/arch/arm/mach-bcm283x/include/mach/acpi/bcm2711.h b/arch/arm/mach-bcm283x/include/mach/acpi/bcm2711.h
+index c72b47e1..5c904ed9 100644
+--- a/arch/arm/mach-bcm283x/include/mach/acpi/bcm2711.h
++++ b/arch/arm/mach-bcm283x/include/mach/acpi/bcm2711.h
+@@ -60,10 +60,10 @@
+ #define PCIE_MISC_CPU_2_PCIE_MEM_WIN0_LO          0x400c
+ #define PCIE_MISC_CPU_2_PCIE_MEM_WIN0_HI          0x4010
+ #define PCIE_MEM_WIN0_LO(win)	\
+-		PCIE_MISC_CPU_2_PCIE_MEM_WIN0_LO + ((win) * 4)
++		PCIE_MISC_CPU_2_PCIE_MEM_WIN0_LO + ((win) * 8)
+ 
+ #define PCIE_MEM_WIN0_HI(win)	\
+-		PCIE_MISC_CPU_2_PCIE_MEM_WIN0_HI + ((win) * 4)
++		PCIE_MISC_CPU_2_PCIE_MEM_WIN0_HI + ((win) * 8)
+ #define PCIE_MISC_RC_BAR1_CONFIG_LO               0x402c
+ #define  RC_BAR1_CONFIG_LO_SIZE_MASK                0x1f
+ #define PCIE_MISC_RC_BAR2_CONFIG_LO               0x4034
+diff --git a/drivers/core/device.c b/drivers/core/device.c
+index 6024534f..df5fb01b 100644
+--- a/drivers/core/device.c
++++ b/drivers/core/device.c
+@@ -459,7 +459,11 @@ static int device_get_dma_constraints(struct udevice *dev)
+ 	u64 size = 0;
+ 	int ret;
+ 
+-	if (!CONFIG_IS_ENABLED(DM_DMA) || !parent || !dev_has_ofnode(parent))
++	if (!CONFIG_IS_ENABLED(DM_DMA))
++		return 0;
++	while (parent && !dev_has_ofnode(parent))
++		parent = parent->parent;
++	if (!parent)
+ 		return 0;
+ 
+ 	/*
+diff --git a/drivers/nvme/nvme_pci.c b/drivers/nvme/nvme_pci.c
+index c24f8cf1..c18972fb 100644
+--- a/drivers/nvme/nvme_pci.c
++++ b/drivers/nvme/nvme_pci.c
+@@ -32,7 +32,7 @@ static int nvme_probe(struct udevice *udev)
+ 				   PCI_REGION_TYPE, PCI_REGION_MEM);
+ 
+ 	/* Turn on bus-mastering */
+-	dm_pci_clrset_config16(udev, PCI_COMMAND, 0, PCI_COMMAND_MASTER);
++	dm_pci_clrset_config16(udev, PCI_COMMAND, 0, PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
+ 
+ 	return nvme_init(udev);
+ }
+diff --git a/drivers/pci/pcie_brcmstb.c b/drivers/pci/pcie_brcmstb.c
+index 1b03b0a7..e9203abe 100644
+--- a/drivers/pci/pcie_brcmstb.c
++++ b/drivers/pci/pcie_brcmstb.c
+@@ -499,13 +499,9 @@ static void brcm_pcie_set_inbound_windows(struct udevice *dev)
+ 	int i, ibar_no, ret;
+ 	u32 tmp;
+ 
+-	ibar_no = 0;
+-	/* pre-2712 chips leave the first entry empty */
+-	if (pcie->pcie_cfg->type != BCM2712)
+-		ibar_no++;
+-
+-	/* program inbound windows from OF property "dma-regions" */
+-	for (i = 0; i < 7; i++, ibar_no++) {
++	/* RC_BAR1 is GISB and RC_BAR3 is disabled; dma-ranges[0] always uses
++	 * RC_BAR2 (bar=2), and additional BCM2712 entries use RC_BAR4..RC_BAR10. */
++	for (i = 0; i < 8; i++) {
+ 		u64 bar_cpu, bar_size, bar_pci;
+ 		struct pci_region region;
+ 		int ubus_bar_offset, rc_bar_offset;
+@@ -513,8 +509,9 @@ static void brcm_pcie_set_inbound_windows(struct udevice *dev)
+ 		ret = pci_get_dma_regions(dev, &region, i);
+ 		if (ret)	/* no region #i? Then we're done. */
+ 			break;
+-		ubus_bar_offset = brcm_ubus_reg_offset(ibar_no + 1);
+-		rc_bar_offset = brcm_bar_reg_offset(ibar_no + 1);
++		ibar_no = (i == 0) ? 2 : (3 + i);
++		ubus_bar_offset = brcm_ubus_reg_offset(ibar_no);
++		rc_bar_offset = brcm_bar_reg_offset(ibar_no);
+ 
+ 		bar_pci = region.bus_start;
+ 		bar_cpu = region.phys_start;
+@@ -734,7 +731,7 @@ static int brcm_pcie_probe(struct udevice *dev)
+ 	for (i = 0; i < hose->region_count; i++) {
+ 		struct pci_region *reg = &hose->regions[i];
+ 
+-		if (reg->flags != PCI_REGION_MEM)
++		if ((reg->flags & (PCI_REGION_TYPE | PCI_REGION_SYS_MEMORY)) != PCI_REGION_MEM)
+ 			continue;
+ 
+ 		if (num_out_wins >= BRCM_NUM_PCIE_OUT_WINS)
+-- 
+2.43.0
+

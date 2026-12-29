@@ -1,0 +1,105 @@
+From 2f9ce8ebdff7e056ab95862b6c30d310765a423a Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 18:59:33 +0000
+Subject: [PATCH] rpi5: fix null FILE* SIGABRT and keep
+ /dev/virtual_touchscreen open for low-latency touch
+
+---
+ tesla-android-virtual-touchscreen.c | 57 ++++++++++++++++++++---------
+ 1 file changed, 40 insertions(+), 17 deletions(-)
+
+diff --git a/tesla-android-virtual-touchscreen.c b/tesla-android-virtual-touchscreen.c
+index a5587dd..240698c 100644
+--- a/tesla-android-virtual-touchscreen.c
++++ b/tesla-android-virtual-touchscreen.c
+@@ -1,40 +1,64 @@
++#include <errno.h>
++#include <fcntl.h>
++#include <pthread.h>
+ #include <stdbool.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <unistd.h>
+-#include <pthread.h>
+ #include <ws.h>
+ 
++static pthread_mutex_t g_dev_lock = PTHREAD_MUTEX_INITIALIZER;
++static int g_dev_fd = -1;
++
++static int ensure_touch_fd_locked(void) {
++  if (g_dev_fd >= 0) {
++    return g_dev_fd;
++  }
++  g_dev_fd = open("/dev/virtual_touchscreen", O_WRONLY | O_CLOEXEC);
++  return g_dev_fd;
++}
++
+ void webSocketOnConnectionOpened(ws_cli_conn_t *client) {
+-  char *cli;
+-  cli = ws_getaddress(client);
+-  printf("Connection opened, addr: %s\n", cli);
++  char *cli = ws_getaddress(client);
++  printf("Connection opened, addr: %s\n", cli ? cli : "unknown");
+ }
+ 
+ void webSocketOnConnectionClosed(ws_cli_conn_t *client) {
+-  char *cli;
+-  cli = ws_getaddress(client);
+-  printf("Connection closed, addr: %s\n", cli);
++  char *cli = ws_getaddress(client);
++  printf("Connection closed, addr: %s\n", cli ? cli : "unknown");
+ }
+ 
+ void webSocketOnMessage(__attribute__ ((unused)) ws_cli_conn_t *client,
+-       const unsigned char *msg, __attribute__ ((unused)) uint64_t size, __attribute__ ((unused)) int type) {
+-  FILE *fp;
+-  fp = fopen("/dev/virtual_touchscreen", "w+");
+-  fputs((const char*) msg, fp);
+-  fclose(fp);
++       const unsigned char *msg, uint64_t size, __attribute__ ((unused)) int type) {
++  if (msg == NULL || size == 0) {
++    return;
++  }
++  pthread_mutex_lock(&g_dev_lock);
++  int fd = ensure_touch_fd_locked();
++  if (fd >= 0) {
++    ssize_t written = write(fd, msg, (size_t)size);
++    if (written < 0) {
++      close(g_dev_fd);
++      g_dev_fd = -1;
++      fd = ensure_touch_fd_locked();
++      if (fd >= 0) {
++        (void)write(fd, msg, (size_t)size);
++      }
++    }
++  }
++  pthread_mutex_unlock(&g_dev_lock);
+ }
+ 
+ void *pingThread(__attribute__ ((unused)) void *arg) {
+-  while(1) {
++  while (1) {
+     sleep(1);
+     ws_ping(NULL, 5);
+   }
+   return NULL;
+ }
+ 
+-int main(void)
+-{
++int main(void) {
+   pthread_t ping_thread;
+   pthread_create(&ping_thread, NULL, pingThread, NULL);
+ 
+@@ -45,6 +69,5 @@ int main(void)
+   ws_socket(&evs, 9999, 0, 1000);
+ 
+   pthread_join(ping_thread, NULL);
+-
+-  return (0);
++  return 0;
+ }
+-- 
+2.43.0
+

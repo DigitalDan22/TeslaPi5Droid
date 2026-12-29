@@ -1,4 +1,4 @@
-From 761e0a93c122954137c6cace2012cb958a1e9543 Mon Sep 17 00:00:00 2001
+From e8069dae9dc9a501ce3d73fc574f75acdf06cfee Mon Sep 17 00:00:00 2001
 From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 23:03:09 +0000
 Subject: [PATCH] rpi5: configure TeslaPi5Droid GitHub OTA Updater and public
@@ -17,12 +17,14 @@ Subject: [PATCH] rpi5: configure TeslaPi5Droid GitHub OTA Updater and public
  .../www-default/beta/js/core/api-client.js    |   2 +-
  .../lighttpd/www-default/beta/js/core/app.js  | 151 ++----------------
  .../www-default/beta/js/core/shared.js        |  21 ++-
+ .../beta/js/display/display-controller.js     |  12 ++
+ .../beta/js/display/renderers/mjpeg/mjpeg.js  |  69 ++++++--
  .../beta/js/home/home-controller.js           |   6 +-
  .../beta/js/shell/shell-controller.js         | 142 +++-------------
  services/lighttpd/www-redirect/index.html     |   6 +-
  signing/ota.x509.pem                          |  32 ++++
  vendor.mk                                     |  28 ++--
- 17 files changed, 231 insertions(+), 411 deletions(-)
+ 19 files changed, 296 insertions(+), 427 deletions(-)
  create mode 100644 permissions/privapp-permissions-wallpaperpicker2.xml
  create mode 100755 services/lighttpd/ensure_tls_cert.sh
  create mode 100755 services/lighttpd/www-default/beta/assets/logo.svg
@@ -69,14 +71,14 @@ index 7430b2d..522b21a 100755
 +   setprop persist.tesla-android.naming_v2 1
 +fi
 diff --git a/init/init.tesla-android.rc b/init/init.tesla-android.rc
-index 357d977..585803c 100755
+index 357d977..e86b895 100755
 --- a/init/init.tesla-android.rc
 +++ b/init/init.tesla-android.rc
 @@ -2,6 +2,7 @@ on zygote-start
      # Create directories for lighttpd logs
      mkdir /data/vendor/tesla-android
      mkdir /data/vendor/tesla-android/lighttpd
-+    mkdir /data/vendor/tesla-android/tls 0750 root root
++    mkdir /data/vendor/tesla-android/tls 0755 root root
      mkdir /data/vendor/tesla-android/udev
      # Create directories OTA updates
      mkdir /data/vendor/tesla-android/ota 0770 system cache encryption=Require
@@ -149,7 +151,7 @@ index 7e2160a..e7c039b 100644
  GD_LCD_DENSITY = 200
 diff --git a/services/lighttpd/ensure_tls_cert.sh b/services/lighttpd/ensure_tls_cert.sh
 new file mode 100755
-index 0000000..0cb6347
+index 0000000..72b4c66
 --- /dev/null
 +++ b/services/lighttpd/ensure_tls_cert.sh
 @@ -0,0 +1,13 @@
@@ -157,7 +159,7 @@ index 0000000..0cb6347
 +TLS_DIR="/data/vendor/tesla-android/tls"
 +FALLBACK="/vendor/tesla-android/lighttpd/certificates/device.teslaandroid.com"
 +mkdir -p "${TLS_DIR}"
-+chmod 0750 "${TLS_DIR}"
++chmod 0755 "${TLS_DIR}"
 +if [ ! -s "${TLS_DIR}/fullchain.pem" ] || [ ! -s "${TLS_DIR}/privkey.pem" ]; then
 +    if [ -f "${FALLBACK}/fullchain.pem" ] && [ -f "${FALLBACK}/privkey.pem" ]; then
 +        cp "${FALLBACK}/fullchain.pem" "${TLS_DIR}/fullchain.pem"
@@ -720,7 +722,7 @@ index 1b821b8..ff2b50c 100644
  
      await homeController.initialize(systemConfiguration || {});
 diff --git a/services/lighttpd/www-default/beta/js/core/shared.js b/services/lighttpd/www-default/beta/js/core/shared.js
-index cc7d6cd..6d8c09b 100644
+index cc7d6cd..bc63ae1 100644
 --- a/services/lighttpd/www-default/beta/js/core/shared.js
 +++ b/services/lighttpd/www-default/beta/js/core/shared.js
 @@ -4,12 +4,12 @@
@@ -728,7 +730,7 @@ index cc7d6cd..6d8c09b 100644
  
    TAHtml.constants = {
 -    APP_VERSION: "2026.6.1",
-+    APP_VERSION: "0.1.5-beta",
++    APP_VERSION: "0.1.6-beta",
      DISPLAY_PREF_KEYS: [
        "DisplayRepository_isPrimaryDisplaySharedPreferencesKey",
        "flutter.DisplayRepository_isPrimaryDisplaySharedPreferencesKey",
@@ -763,6 +765,107 @@ index cc7d6cd..6d8c09b 100644
      };
    };
  
+diff --git a/services/lighttpd/www-default/beta/js/display/display-controller.js b/services/lighttpd/www-default/beta/js/display/display-controller.js
+index ce3e230..b3838b5 100644
+--- a/services/lighttpd/www-default/beta/js/display/display-controller.js
++++ b/services/lighttpd/www-default/beta/js/display/display-controller.js
+@@ -90,6 +90,18 @@
+       if (this.isPaused) {
+         return;
+       }
++      if (this.remoteDisplayState && this.remoteDisplayState.isResponsive !== 1) {
++        // Fixed headless resolution mode: keep native 1440x1080 touchscreen & framebuffer intact
++        this._setNormalState({
++          viewSize: utils.normalizeSize(viewSize, { fallback: { width: 1, height: 1 } }),
++          adjustedSize: {
++            width: this.remoteDisplayState.width || 1440,
++            height: this.remoteDisplayState.height || 1080,
++          },
++          remoteDisplayState: this.remoteDisplayState,
++        });
++        return;
++      }
+       const normalizedViewSize = utils.normalizeSize(viewSize, {
+         fallback: { width: 1, height: 1 },
+       });
+diff --git a/services/lighttpd/www-default/beta/js/display/renderers/mjpeg/mjpeg.js b/services/lighttpd/www-default/beta/js/display/renderers/mjpeg/mjpeg.js
+index 361bcc0..eaf15db 100644
+--- a/services/lighttpd/www-default/beta/js/display/renderers/mjpeg/mjpeg.js
++++ b/services/lighttpd/www-default/beta/js/display/renderers/mjpeg/mjpeg.js
+@@ -1,19 +1,56 @@
+-var img = document.getElementById("image");
+-var canvas = document.getElementById("canvas");
+-var urlCreator = window.URL || window.webkitURL;
+-img.style.display = "block";
+-canvas.style.display = "none";
++(function () {
++  var img = document.getElementById("image");
++  var canvas = document.getElementById("canvas");
++  var ctx = canvas ? canvas.getContext("2d", { alpha: false, desynchronized: true }) : null;
++  var useBitmap = typeof window.createImageBitmap === "function" && ctx !== null;
++  var pendingBlob = null;
++  var decoding = false;
++  var currentImageUrl = null;
++  var urlCreator = window.URL || window.webkitURL;
+ 
+-var currentImageUrl;
+-
+-function drawDisplayFrame(blob) {
+-    if (currentImageUrl) {
+-        urlCreator.revokeObjectURL(currentImageUrl);
+-    }
++  if (useBitmap) {
++    if (img) img.style.display = "none";
++    canvas.style.display = "block";
++    canvas.style.width = "100%";
++    canvas.style.height = "100%";
++    canvas.style.objectFit = "contain";
++  } else {
++    if (img) img.style.display = "block";
++    if (canvas) canvas.style.display = "none";
++  }
+ 
++  function pumpBitmap() {
++    if (decoding || !pendingBlob) return;
++    var blob = pendingBlob;
++    pendingBlob = null;
++    decoding = true;
++    window.createImageBitmap(blob).then(function (bitmap) {
++      if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
++        canvas.width = bitmap.width;
++        canvas.height = bitmap.height;
++      }
++      ctx.drawImage(bitmap, 0, 0);
++      bitmap.close();
++      decoding = false;
++      if (pendingBlob) pumpBitmap();
++    }).catch(function () {
++      decoding = false;
++      if (pendingBlob) pumpBitmap();
++    });
++  }
+ 
+-    let imageUrl = urlCreator.createObjectURL(blob);
+-    currentImageUrl = imageUrl;
+-
+-    img.src = imageUrl;
+-}
+\ No newline at end of file
++  window.drawDisplayFrame = function drawDisplayFrame(blob) {
++    if (useBitmap) {
++      pendingBlob = blob;
++      pumpBitmap();
++      return;
++    }
++    var nextUrl = urlCreator.createObjectURL(blob);
++    var prevUrl = currentImageUrl;
++    currentImageUrl = nextUrl;
++    img.onload = function () {
++      if (prevUrl) urlCreator.revokeObjectURL(prevUrl);
++    };
++    img.src = nextUrl;
++  };
++})();
 diff --git a/services/lighttpd/www-default/beta/js/home/home-controller.js b/services/lighttpd/www-default/beta/js/home/home-controller.js
 index 3195b44..6a28934 100644
 --- a/services/lighttpd/www-default/beta/js/home/home-controller.js
@@ -1048,7 +1151,7 @@ index 0000000..d6f555f
 +s4sWSp9VEXdT3L6L/A0F0PI=
 +-----END CERTIFICATE-----
 diff --git a/vendor.mk b/vendor.mk
-index d801089..faa6ed7 100755
+index d801089..8118800 100755
 --- a/vendor.mk
 +++ b/vendor.mk
 @@ -3,18 +3,18 @@
@@ -1056,7 +1159,7 @@ index d801089..faa6ed7 100755
  
  PRODUCT_PROPERTY_OVERRIDES += \
 -    ro.tesla-android.build.version=2026.22.1 \
-+    ro.tesla-android.build.version=0.1.5-beta \
++    ro.tesla-android.build.version=0.1.6-beta \
  
  ################################################################################
  
@@ -1094,7 +1197,7 @@ index d801089..faa6ed7 100755
      persist.tesla-android.virtual-display.refresh_rate=30 \
 -    persist.tesla-android.virtual-display.quality=70 \
 -    persist.tesla-android.virtual-display.density=200 \
-+    persist.tesla-android.virtual-display.quality=85 \
++    persist.tesla-android.virtual-display.quality=75 \
 +    persist.tesla-android.virtual-display.density=240 \
      persist.tesla-android.virtual-display.resolutionPreset=0 \
      persist.tesla-android.virtual-display.renderer=0 \

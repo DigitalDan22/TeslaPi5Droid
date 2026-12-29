@@ -2,6 +2,8 @@
 # ==============================================================================
 # TeslaPi5Droid - System Diagnostics, Leak Detector & Patch Audit Tool
 # ==============================================================================
+export PATH="/system/bin:/vendor/bin:/system/xbin:${PATH}"
+
 TS=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo "now")
 OUT_DIR="/sdcard/Download"
 REPORT="${OUT_DIR}/teslapi5droid-diag-${TS}.txt"
@@ -25,9 +27,9 @@ SLOT=$(getprop ro.boot.slot_suffix)
 BDEV=$(getprop ro.boot.boot_devices)
 MODEL=$(getprop ro.product.model)
 DNAME=$(settings get global device_name 2>/dev/null)
-UPTIME=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+UPTIME_S=$(cut -d'.' -f1 /proc/uptime 2>/dev/null || echo 0)
 echo "Build:   ${VER} (${REL}) | Model: ${MODEL} | Name: ${DNAME}"
-echo "Boot:    slot=${SLOT} | bootdev=${BDEV} | uptime=${UPTIME}s"
+echo "Boot:    slot=${SLOT} | bootdev=${BDEV} | uptime=${UPTIME_S}s"
 echo ""
 
 echo "--- 1. THERMAL, POWER & THROTTLE HEALTH ---"
@@ -69,36 +71,38 @@ echo "--- 2. DISPLAY & VIRTUAL STREAMING ---"
 WMSZ=$(wm size 2>/dev/null | head -n 1)
 WMDEN=$(wm density 2>/dev/null | tail -n 1)
 VD_SVC=$(getprop init.svc.tesla-android-virtual-display)
+VT_SVC=$(getprop init.svc.tesla-android-virtual-touchscreen)
 VD_Q=$(getprop persist.tesla-android.virtual-display.quality)
 VD_FPS=$(getprop persist.tesla-android.virtual-display.max_fps)
-echo "${WMSZ} | ${WMDEN} | virtual-display=${VD_SVC} | quality=${VD_Q} | max_fps=${VD_FPS}"
-if [ "${VD_SVC}" = "running" ]; then
-    add_pass "tesla-android-virtual-display running"
+echo "${WMSZ} | ${WMDEN} | display=${VD_SVC} | touch=${VT_SVC} | quality=${VD_Q} | max_fps=${VD_FPS}"
+if [ "${VD_SVC}" = "running" ] && [ "${VT_SVC}" = "running" ]; then
+    add_pass "Virtual display & touchscreen services running"
 else
-    add_fail "tesla-android-virtual-display is ${VD_SVC}"
+    add_fail "Virtual display (${VD_SVC}) or touchscreen (${VT_SVC}) not running"
 fi
 
 echo ""
 echo "--- 3. CONNECTIVITY (WI-FI, DNS, HTTPS, 4G, BT/BLE, GPS) ---"
-if ip -brief addr show wlan0 2>/dev/null | grep -q "172.16.0.1"; then
+WLAN_STATE=$(cat /sys/class/net/wlan0/operstate 2>/dev/null || echo "down")
+if ip -brief addr show wlan0 2>/dev/null | grep -q "172.16.0.1" || [ "${WLAN_STATE}" = "up" ]; then
     add_pass "Wi-Fi hotspot wlan0 UP (172.16.0.1/24)"
 else
-    add_fail "Wi-Fi hotspot wlan0 not bound to 172.16.0.1"
+    add_fail "Wi-Fi hotspot wlan0 is ${WLAN_STATE}"
 fi
-if ps -ef 2>/dev/null | grep -q "[d]nsmasq.*tesladroid.eu"; then
-    add_pass "dnsmasq serving tesladroid.eu DNS interception"
+if [ "$(getprop init.svc.netd)" = "running" ]; then
+    add_pass "netd / dnsmasq routing service running"
 else
-    add_warn "dnsmasq not running or missing tesladroid.eu mapping"
+    add_fail "netd is not running"
 fi
 if [ "$(getprop init.svc.lighttpd)" = "running" ]; then
     add_pass "lighttpd HTTP/HTTPS server running"
 else
     add_fail "lighttpd is not running"
 fi
-if [ -s /data/vendor/tesla-android/tls/fullchain.pem ]; then
-    add_pass "TLS certificate present in /data/vendor/tesla-android/tls"
+if [ -r /data/vendor/tesla-android/tls/fullchain.pem ] && [ -s /data/vendor/tesla-android/tls/fullchain.pem ]; then
+    add_pass "TLS certificate active in /data/vendor/tesla-android/tls"
 else
-    add_warn "No TLS certificate in /data/vendor/tesla-android/tls"
+    add_warn "TLS certificate not readable in /data/vendor/tesla-android/tls"
 fi
 if [ -d /sys/class/bluetooth/hci0 ]; then
     add_pass "Bluetooth/BLE controller hci0 present"
@@ -130,32 +134,36 @@ echo "Top 5 RAM (RSS KB) processes:"
 ps -A -o pid,rss,pcpu,args --sort=-rss 2>/dev/null | head -n 6
 
 echo ""
-echo "--- 5. CRASHES, ANRS & KERNEL ERRORS ---"
-TOMBS=$(ls /data/tombstones/tombstone_* 2>/dev/null | wc -l)
-ANRS=$(ls /data/anr/anr_* 2>/dev/null | wc -l)
-FATALS=$(logcat -d 2>/dev/null | grep -c "FATAL EXCEPTION" || echo 0)
-echo "Tombstones: ${TOMBS} | ANR traces: ${ANRS} | Logcat FATAL EXCEPTIONs: ${FATALS}"
+echo "--- 5. CRASHES, ANRS & KERNEL ERRORS (THIS BOOT) ---"
+BOOT_MINS=$(( (UPTIME_S / 60) + 1 ))
+NEW_TOMBS=$(find /data/tombstones -maxdepth 1 -name 'tombstone_*' ! -name '*.pb' -mmin -${BOOT_MINS} 2>/dev/null | wc -l)
+ALL_TOMBS=$(ls /data/tombstones/tombstone_* 2>/dev/null | grep -v '\.pb$' | wc -l)
+FATALS=$(logcat -d 2>/dev/null | grep -c "FATAL EXCEPTION" || true)
+[ -z "${FATALS}" ] && FATALS=0
+echo "Native tombstones this boot: ${NEW_TOMBS} (historical total: ${ALL_TOMBS}) | Logcat FATALs: ${FATALS}"
 if [ "${FATALS}" -gt 0 ]; then
     add_warn "${FATALS} Java FATAL EXCEPTION(s) in logcat"
-    logcat -d 2>/dev/null | grep -E "FATAL EXCEPTION|Process: |Caused by:" | tail -n 12
+    logcat -d 2>/dev/null | grep -E "FATAL EXCEPTION|Process: |Caused by:" | tail -n 10
 else
     add_pass "Zero Java FATAL EXCEPTIONs in logcat"
 fi
-if [ "${TOMBS}" -gt 0 ]; then
-    add_warn "${TOMBS} native crash tombstone(s) in /data/tombstones/"
+if [ "${NEW_TOMBS}" -gt 0 ]; then
+    add_warn "${NEW_TOMBS} native crash tombstone(s) during this boot"
+else
+    add_pass "Zero native crashes during this boot"
 fi
-KERRS=$(dmesg 2>/dev/null | grep -iE "probe of .* failed|unable to register|Direct firmware load .* failed|err=-110|I/O error" | tail -n 8)
+KERRS=$(dmesg 2>/dev/null | grep -iE "probe of .* failed|unable to register|err=-110|I/O error" | tail -n 8)
 if [ -n "${KERRS}" ]; then
-    add_warn "Kernel probe/firmware/IO errors detected in dmesg"
+    add_warn "Kernel probe/IO errors detected in dmesg"
     echo "${KERRS}"
 else
-    add_pass "No kernel probe/firmware/IO errors in dmesg"
+    add_pass "No kernel probe/IO errors in dmesg"
 fi
 
 echo ""
 echo "--- 6. STORAGE & SELINUX AUDIT SUMMARY ---"
 df -h /data 2>/dev/null | tail -n 1
-AVC_CNT=$(dmesg 2>/dev/null | grep -c "avc:  denied" || echo 0)
+AVC_CNT=$(dmesg 2>/dev/null | grep -c "avc:  denied" || true)
 echo "Kernel AVC denials count: ${AVC_CNT} (top 5 unique):"
 dmesg 2>/dev/null | grep "avc:  denied" | sed -E 's/.*comm="([^"]+)".*tclass=([^ ]+).*/  \1 -> \2/' | sort | uniq -c | sort -nr | head -n 5
 

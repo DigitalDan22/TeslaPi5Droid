@@ -1,4 +1,4 @@
-From 0c42e842bcee9ca1b16a4c881d49f2e1ca3d96ec Mon Sep 17 00:00:00 2001
+From 7960ad76d0a1d17a8ea06970e5d92c30cee87885 Mon Sep 17 00:00:00 2001
 From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 17:12:52 +0000
 Subject: [PATCH] rpi5: sign WallpaperPicker2 with platform certificate for
@@ -6,8 +6,9 @@ Subject: [PATCH] rpi5: sign WallpaperPicker2 with platform certificate for
 
 Change-Id: I9968cf6021276eec71a3d62954fb0d30958d3db1
 ---
- Android.bp | 2 +-
- 1 file changed, 1 insertion(+), 1 deletion(-)
+ Android.bp          | 2 +-
+ AndroidManifest.xml | 1 +
+ 2 files changed, 2 insertions(+), 1 deletion(-)
 
 diff --git a/Android.bp b/Android.bp
 index 3c5ef19..4dd8449 100644
@@ -22,6 +23,18 @@ index 3c5ef19..4dd8449 100644
  
      optimize: {
          enabled: false,
+diff --git a/AndroidManifest.xml b/AndroidManifest.xml
+index 6270836..b0e2856 100755
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -15,6 +15,7 @@
+   <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+   <uses-permission android:name="android.permission.READ_WALLPAPER_INTERNAL" />
++    <uses-permission android:name="android.permission.CUSTOMIZE_SYSTEM_UI" />
+   <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+   <uses-permission android:name="android.permission.SET_WALLPAPER_COMPONENT" />
+   <uses-permission android:name="android.permission.BIND_WALLPAPER" />
 -- 
 2.43.0
 

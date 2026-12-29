@@ -1,0 +1,81 @@
+From 5b86cd348d28336b45508979f0a8b628b9ece703 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 22:54:00 +0000
+Subject: [PATCH] rpi5: add Vehicle Setup, studio wallpapers, and Tesla BLE
+ shortcuts to TeslaPi5Droid Settings
+
+Change-Id: I647d16e18e6e65f76b46e6fa4cf35c5598d09e59
+---
+ res/xml/teslapi5droid_settings.xml            | 11 ++++++++
+ .../TeslaPi5DroidSettingsFragment.java        | 26 ++++++++++++++++++-
+ 2 files changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/res/xml/teslapi5droid_settings.xml b/res/xml/teslapi5droid_settings.xml
+index 8878c98..eae7632 100644
+--- a/res/xml/teslapi5droid_settings.xml
++++ b/res/xml/teslapi5droid_settings.xml
+@@ -59,6 +59,17 @@
+             android:defaultValue="true" />
+     </PreferenceCategory>
+ 
++        <PreferenceCategory android:title="Vehicle &amp; Widgets">
++        <Preference
++            android:key="tp5_vehicle_setup"
++            android:title="Tesla Vehicle &amp; Studio Wallpapers"
++            android:summary="Choose your Tesla model, paint colour, and 1440×1080 studio wallpaper" />
++        <Preference
++            android:key="tp5_tesla_ble"
++            android:title="Tesla Local BLE &amp; Widgets"
++            android:summary="Pair VIN over Bluetooth LE and configure home-screen telemetry widgets" />
++    </PreferenceCategory>
++
+     <PreferenceCategory android:title="Diagnostics &amp; System Updates">
+         <Preference
+             android:key="tp5_run_diag"
+diff --git a/src/com/android/settings/teslapi5droid/TeslaPi5DroidSettingsFragment.java b/src/com/android/settings/teslapi5droid/TeslaPi5DroidSettingsFragment.java
+index 41c563c..243709e 100644
+--- a/src/com/android/settings/teslapi5droid/TeslaPi5DroidSettingsFragment.java
++++ b/src/com/android/settings/teslapi5droid/TeslaPi5DroidSettingsFragment.java
+@@ -57,7 +57,7 @@ public class TeslaPi5DroidSettingsFragment extends SettingsPreferenceFragment {
+             refreshTelemetry();
+         }
+ 
+-        setupListPref("tp5_quality", PROP_QUALITY, "85", true);
++        setupListPref("tp5_quality", PROP_QUALITY, "75", true);
+         setupRendererPref();
+         setupListPref("tp5_max_fps", PROP_MAX_FPS, "30", true);
+         setupThermalPref();
+@@ -66,6 +66,30 @@ public class TeslaPi5DroidSettingsFragment extends SettingsPreferenceFragment {
+         setupSwitchPref("tp5_browser_audio", PROP_AUDIO, false);
+         setupSwitchPref("tp5_virtual_gps", PROP_GPS, true);
+ 
++        Preference setupPref = findPreference("tp5_vehicle_setup");
++        if (setupPref != null) {
++            setupPref.setOnPreferenceClickListener(pref -> {
++                try {
++                    startActivity(new Intent("com.teslapi5droid.action.VEHICLE_SETUP"));
++                } catch (Exception e) {
++                    Toast.makeText(getContext(), "Vehicle Setup unavailable", Toast.LENGTH_SHORT).show();
++                }
++                return true;
++            });
++        }
++
++        Preference blePref = findPreference("tp5_tesla_ble");
++        if (blePref != null) {
++            blePref.setOnPreferenceClickListener(pref -> {
++                try {
++                    startActivity(new Intent("com.teslapi5droid.action.OPEN_HUB"));
++                } catch (Exception e) {
++                    Toast.makeText(getContext(), "Tesla Companion unavailable", Toast.LENGTH_SHORT).show();
++                }
++                return true;
++            });
++        }
++
+         Preference diagPref = findPreference("tp5_run_diag");
+         if (diagPref != null) {
+             diagPref.setOnPreferenceClickListener(pref -> {
+-- 
+2.43.0
+

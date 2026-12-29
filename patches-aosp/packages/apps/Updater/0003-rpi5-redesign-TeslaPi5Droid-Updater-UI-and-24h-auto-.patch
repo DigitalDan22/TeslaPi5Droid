@@ -1,0 +1,1237 @@
+From ddde3844995fc887e0e6f795ca1ed5c2d170bef8 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 22:53:59 +0000
+Subject: [PATCH] rpi5: redesign Updater with Tesla-minimalist dark cards,
+ release notes, and 24h auto-check
+
+---
+ .../lineageos/updater/UpdatesActivity.java    | 188 ++++++--
+ .../updater/UpdatesCheckReceiver.java         |  10 +-
+ .../org/lineageos/updater/misc/Utils.java     |   2 +-
+ app/src/main/res/drawable/bg_chip_accent.xml  |   6 +
+ app/src/main/res/drawable/bg_chip_green.xml   |   6 +
+ app/src/main/res/drawable/bg_chip_neutral.xml |   6 +
+ app/src/main/res/drawable/bg_pill_primary.xml |   9 +
+ .../main/res/drawable/bg_pill_secondary.xml   |  10 +
+ app/src/main/res/drawable/bg_updater_card.xml |   6 +
+ .../res/drawable/bg_updater_card_accent.xml   |   6 +
+ .../res/drawable/ic_teslapi5droid_emblem.xml  |  21 +
+ app/src/main/res/layout/activity_updates.xml  | 425 ++++++++++++++----
+ app/src/main/res/layout/update_item_view.xml  | 175 ++++----
+ app/src/main/res/values/bools.xml             |   2 +-
+ app/src/main/res/values/colors.xml            |  25 +-
+ app/src/main/res/values/styles.xml            |  16 +-
+ 16 files changed, 675 insertions(+), 238 deletions(-)
+ create mode 100644 app/src/main/res/drawable/bg_chip_accent.xml
+ create mode 100644 app/src/main/res/drawable/bg_chip_green.xml
+ create mode 100644 app/src/main/res/drawable/bg_chip_neutral.xml
+ create mode 100644 app/src/main/res/drawable/bg_pill_primary.xml
+ create mode 100644 app/src/main/res/drawable/bg_pill_secondary.xml
+ create mode 100644 app/src/main/res/drawable/bg_updater_card.xml
+ create mode 100644 app/src/main/res/drawable/bg_updater_card_accent.xml
+ create mode 100644 app/src/main/res/drawable/ic_teslapi5droid_emblem.xml
+
+diff --git a/app/src/main/java/org/lineageos/updater/UpdatesActivity.java b/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
+index ba1b857..a381207 100644
+--- a/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
++++ b/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
+@@ -47,6 +47,13 @@ import android.widget.RelativeLayout;
+ import android.widget.Spinner;
+ import android.widget.TextView;
+ import android.widget.Toast;
++import android.widget.Button;
++import java.io.BufferedReader;
++import java.io.InputStreamReader;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.util.concurrent.Executors;
++import org.json.JSONObject;
+ 
+ import androidx.activity.result.ActivityResultLauncher;
+ import androidx.activity.result.contract.ActivityResultContracts;
+@@ -156,72 +163,68 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+             setSupportActionBar(toolbar);
+             ActionBar actionBar = getSupportActionBar();
+             if (actionBar != null) {
+-                actionBar.setDisplayShowTitleEnabled(false);
++                actionBar.setTitle("Software Update");
+                 actionBar.setDisplayHomeAsUpEnabled(true);
+-                final int statusBarHeight;
+-                TypedValue tv = new TypedValue();
+-                if (getTheme().resolveAttribute(android.R.attr.actionBarSize, tv, true)) {
+-                    statusBarHeight = TypedValue.complexToDimensionPixelSize(
+-                            tv.data, getResources().getDisplayMetrics());
+-                } else {
+-                    statusBarHeight = 0;
+-                }
+-                RelativeLayout headerContainer = findViewById(R.id.header_container);
+-                recyclerView.setOnApplyWindowInsetsListener((view, insets) -> {
+-                    int top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
+-                    CollapsingToolbarLayout.LayoutParams lp =
+-                            (CollapsingToolbarLayout.LayoutParams)
+-                                    headerContainer.getLayoutParams();
+-                    lp.topMargin = top + statusBarHeight;
+-                    headerContainer.setLayoutParams(lp);
+-                    return insets;
+-                });
+             }
+         }
+ 
+         TextView headerTitle = findViewById(R.id.header_title);
+-        headerTitle.setText(getString(R.string.header_title_text,
+-                Utils.getDisplayVersion(BuildInfoUtils.getBuildVersion())));
++        headerTitle.setText("v" + Utils.getDisplayVersion(BuildInfoUtils.getBuildVersion()));
+ 
+         updateLastCheckedString();
+ 
+         TextView headerBuildVersion = findViewById(R.id.header_build_version);
+-        headerBuildVersion.setText(
+-                getString(R.string.header_android_version, Build.VERSION.RELEASE));
++        headerBuildVersion.setText("Android " + Build.VERSION.RELEASE);
+ 
+         TextView headerBuildDate = findViewById(R.id.header_build_date);
+-        headerBuildDate.setText(StringGenerator.getDateLocalizedUTC(this,
++        headerBuildDate.setText("Built " + StringGenerator.getDateLocalizedUTC(this,
+                 DateFormat.LONG, BuildInfoUtils.getBuildDateTimestamp()));
+ 
+         if (!mIsTV) {
+-            // Switch between header title and appbar title minimizing overlaps
+-            final CollapsingToolbarLayout collapsingToolbar = findViewById(R.id.collapsing_toolbar);
+-            final AppBarLayout appBar = findViewById(R.id.app_bar);
+-            appBar.addOnOffsetChangedListener(new AppBarLayout.OnOffsetChangedListener() {
+-                boolean mIsShown = false;
++            // Populate TeslaPi5Droid hardware & channel pills
++            TextView chipChannel = findViewById(R.id.chip_channel);
++            if (chipChannel != null) {
++                chipChannel.setText(SystemProperties.get(Constants.PROP_RELEASE_TYPE, "BETA"));
++            }
++            TextView chipSlot = findViewById(R.id.chip_slot);
++            if (chipSlot != null) {
++                String slot = SystemProperties.get("ro.boot.slot_suffix", "_a").replace("_", "").toUpperCase();
++                chipSlot.setText("Slot " + (slot.isEmpty() ? "A" : slot));
++            }
++            TextView chipStorage = findViewById(R.id.chip_storage);
++            if (chipStorage != null) {
++                String bdev = SystemProperties.get("ro.boot.boot_devices", "");
++                chipStorage.setText(bdev.contains("pcie") ? "M.2 NVMe" : "microSD");
++            }
+ 
+-                @Override
+-                public void onOffsetChanged(AppBarLayout appBarLayout, int verticalOffset) {
+-                    int scrollRange = appBarLayout.getTotalScrollRange();
+-                    if (!mIsShown && scrollRange + verticalOffset < 10) {
+-                        collapsingToolbar.setTitle(getString(R.string.display_name));
+-                        mIsShown = true;
+-                    } else if (mIsShown && scrollRange + verticalOffset > 100) {
+-                        collapsingToolbar.setTitle(null);
+-                        mIsShown = false;
+-                    }
+-                }
+-            });
++            Button btnCheck = findViewById(R.id.btn_check_updates);
++            if (btnCheck != null) {
++                btnCheck.setOnClickListener(v -> downloadUpdatesList(true));
++            }
++            Button btnWeb = findViewById(R.id.btn_open_website);
++            if (btnWeb != null) {
++                btnWeb.setOnClickListener(v -> openExternalUrl("https://tesladroid.eu"));
++            }
++            Button btnGh = findViewById(R.id.btn_open_github);
++            if (btnGh != null) {
++                btnGh.setOnClickListener(v -> openExternalUrl("https://github.com/DigitalDan22/TeslaPi5Droid/releases"));
++            }
++            Button btnPrefs = findViewById(R.id.btn_open_prefs);
++            if (btnPrefs != null) {
++                btnPrefs.setOnClickListener(v -> showPreferencesDialog());
++            }
++
++            // Ensure 24-hour background async update checks are scheduled
++            if (Utils.isUpdateCheckEnabled(this)) {
++                UpdatesCheckReceiver.scheduleRepeatingUpdatesCheck(this);
++            }
++
++            fetchReleaseNotesAsync();
+ 
+             mRefreshAnimation = new RotateAnimation(0, 360, Animation.RELATIVE_TO_SELF, 0.5f,
+                     Animation.RELATIVE_TO_SELF, 0.5f);
+             mRefreshAnimation.setInterpolator(new LinearInterpolator());
+             mRefreshAnimation.setDuration(1000);
+-
+-            if (!Utils.hasTouchscreen(this)) {
+-                // This can't be collapsed without a touchscreen
+-                appBar.setExpanded(false);
+-            }
+         } else {
+             findViewById(R.id.refresh).setOnClickListener(v -> downloadUpdatesList(true));
+             findViewById(R.id.preferences).setOnClickListener(v -> showPreferencesDialog());
+@@ -389,12 +392,23 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+ 
+         List<String> updateIds = new ArrayList<>();
+         List<UpdateInfo> sortedUpdates = controller.getUpdates();
++        TextView statusPill = findViewById(R.id.status_pill);
+         if (sortedUpdates.isEmpty()) {
+             findViewById(R.id.no_new_updates_view).setVisibility(View.VISIBLE);
+             findViewById(R.id.recycler_view).setVisibility(View.GONE);
++            if (statusPill != null) {
++                statusPill.setText("Up to date");
++                statusPill.setTextColor(0xFF4ADE80);
++                statusPill.setBackgroundResource(R.drawable.bg_chip_green);
++            }
+         } else {
+             findViewById(R.id.no_new_updates_view).setVisibility(View.GONE);
+             findViewById(R.id.recycler_view).setVisibility(View.VISIBLE);
++            if (statusPill != null) {
++                statusPill.setText("Update Ready");
++                statusPill.setTextColor(0xFF93B4FF);
++                statusPill.setBackgroundResource(R.drawable.bg_chip_accent);
++            }
+             sortedUpdates.sort((u1, u2) -> Long.compare(u2.getTimestamp(), u1.getTimestamp()));
+             for (UpdateInfo update : sortedUpdates) {
+                 updateIds.add(update.getDownloadId());
+@@ -413,6 +427,11 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+             } catch (IOException | JSONException e) {
+                 Log.e(TAG, "Error while parsing json list", e);
+             }
++            SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
++            long lastMs = prefs.getLong(Constants.PREF_LAST_UPDATE_CHECK, 0);
++            if (System.currentTimeMillis() - lastMs > 24L * 60L * 60L * 1000L) {
++                downloadUpdatesList(false);
++            }
+         } else {
+             downloadUpdatesList(false);
+         }
+@@ -491,14 +510,87 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+     private void updateLastCheckedString() {
+         final SharedPreferences preferences =
+                 PreferenceManager.getDefaultSharedPreferences(this);
+-        long lastCheck = preferences.getLong(Constants.PREF_LAST_UPDATE_CHECK, -1) / 1000;
++        long lastCheckMs = preferences.getLong(Constants.PREF_LAST_UPDATE_CHECK, -1);
++        TextView headerLastCheck = findViewById(R.id.header_last_check);
++        if (lastCheckMs <= 0) {
++            headerLastCheck.setText("Last checked: Never · Auto-checks every 24h");
++            return;
++        }
++        long lastCheck = lastCheckMs / 1000;
+         String lastCheckString = getString(R.string.header_last_updates_check,
+                 StringGenerator.getDateLocalized(this, DateFormat.LONG, lastCheck),
+                 StringGenerator.getTimeLocalized(this, lastCheck));
+-        TextView headerLastCheck = findViewById(R.id.header_last_check);
+         headerLastCheck.setText(lastCheckString);
+     }
+ 
++    private void openExternalUrl(String url) {
++        try {
++            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
++        } catch (Exception e) {
++            Toast.makeText(this, url, Toast.LENGTH_SHORT).show();
++        }
++    }
++
++    private void fetchReleaseNotesAsync() {
++        final TextView titleView = findViewById(R.id.release_notes_title);
++        final TextView tagView = findViewById(R.id.release_notes_tag);
++        final TextView bodyView = findViewById(R.id.release_notes_body);
++        if (bodyView == null) return;
++        Executors.newSingleThreadExecutor().execute(() -> {
++            HttpURLConnection conn = null;
++            try {
++                URL url = new URL("https://api.github.com/repos/DigitalDan22/TeslaPi5Droid/releases/latest");
++                conn = (HttpURLConnection) url.openConnection();
++                conn.setRequestMethod("GET");
++                conn.setConnectTimeout(6000);
++                conn.setReadTimeout(6000);
++                conn.setRequestProperty("Accept", "application/vnd.github+json");
++                conn.setRequestProperty("User-Agent", "TeslaPi5Droid-Updater");
++                if (conn.getResponseCode() == 200) {
++                    StringBuilder sb = new StringBuilder();
++                    try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
++                        String line;
++                        while ((line = br.readLine()) != null) sb.append(line);
++                    }
++                    JSONObject obj = new JSONObject(sb.toString());
++                    final String tag = obj.optString("tag_name", "");
++                    final String name = obj.optString("name", "Latest Release");
++                    String rawBody = obj.optString("body", "");
++                    String cleanBody = rawBody
++                            .replace("### ", "")
++                            .replace("## ", "")
++                            .replace("**", "")
++                            .replace("`", "")
++                            .trim();
++                    if (cleanBody.length() > 650) {
++                        cleanBody = cleanBody.substring(0, 650).trim() + "…";
++                    }
++                    final String finalBody = cleanBody.isEmpty()
++                            ? "Tap GitHub Releases below to view the full changelog."
++                            : cleanBody;
++                    runOnUiThread(() -> {
++                        if (isFinishing() || isDestroyed()) return;
++                        if (titleView != null) titleView.setText(name);
++                        if (tagView != null) tagView.setText(tag);
++                        bodyView.setText(finalBody);
++                    });
++                } else {
++                    runOnUiThread(() -> {
++                        if (isFinishing() || isDestroyed()) return;
++                        bodyView.setText("Offline — connect to Wi-Fi or 4G to load release notes from GitHub.");
++                    });
++                }
++            } catch (Exception e) {
++                runOnUiThread(() -> {
++                    if (isFinishing() || isDestroyed()) return;
++                    bodyView.setText("Offline — connect to Wi-Fi or 4G to load release notes from GitHub.");
++                });
++            } finally {
++                if (conn != null) conn.disconnect();
++            }
++        });
++    }
++
+     private void handleDownloadStatusChange(String downloadId) {
+         if (Update.LOCAL_ID.equals(downloadId)) {
+             return;
+diff --git a/app/src/main/java/org/lineageos/updater/UpdatesCheckReceiver.java b/app/src/main/java/org/lineageos/updater/UpdatesCheckReceiver.java
+index 9f45423..f3feeb6 100644
+--- a/app/src/main/java/org/lineageos/updater/UpdatesCheckReceiver.java
++++ b/app/src/main/java/org/lineageos/updater/UpdatesCheckReceiver.java
+@@ -73,6 +73,7 @@ public class UpdatesCheckReceiver extends BroadcastReceiver {
+             return;
+         }
+ 
++        final PendingResult pendingResult = goAsync();
+         final File json = Utils.getCachedUpdateList(context);
+         final File jsonNew = new File(json.getAbsolutePath() + UUID.randomUUID());
+         String url = Utils.getServerURL(context);
+@@ -81,6 +82,7 @@ public class UpdatesCheckReceiver extends BroadcastReceiver {
+             public void onFailure(boolean cancelled) {
+                 Log.e(TAG, "Could not download updates list, scheduling new check");
+                 scheduleUpdatesCheck(context);
++                pendingResult.finish();
+             }
+ 
+             @Override
+@@ -90,7 +92,10 @@ public class UpdatesCheckReceiver extends BroadcastReceiver {
+             @Override
+             public void onSuccess() {
+                 try {
+-                    if (json.exists() && Utils.checkForNewUpdates(json, jsonNew)) {
++                    boolean foundNew = json.exists()
++                            ? Utils.checkForNewUpdates(json, jsonNew)
++                            : !Utils.parseJson(jsonNew, true).isEmpty();
++                    if (foundNew) {
+                         showNotification(context);
+                         updateRepeatingUpdatesCheck(context);
+                     }
+@@ -105,6 +110,8 @@ public class UpdatesCheckReceiver extends BroadcastReceiver {
+                 } catch (IOException | JSONException e) {
+                     Log.e(TAG, "Could not parse list, scheduling new check", e);
+                     scheduleUpdatesCheck(context);
++                } finally {
++                    pendingResult.finish();
+                 }
+             }
+         };
+@@ -119,6 +126,7 @@ public class UpdatesCheckReceiver extends BroadcastReceiver {
+         } catch (IOException e) {
+             Log.e(TAG, "Could not fetch list, scheduling new check", e);
+             scheduleUpdatesCheck(context);
++            pendingResult.finish();
+         }
+     }
+ 
+diff --git a/app/src/main/java/org/lineageos/updater/misc/Utils.java b/app/src/main/java/org/lineageos/updater/misc/Utils.java
+index 4a217fd..5449fff 100644
+--- a/app/src/main/java/org/lineageos/updater/misc/Utils.java
++++ b/app/src/main/java/org/lineageos/updater/misc/Utils.java
+@@ -381,7 +381,7 @@ public class Utils {
+     public static int getUpdateCheckSetting(Context context) {
+         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
+         return preferences.getInt(Constants.PREF_AUTO_UPDATES_CHECK_INTERVAL,
+-                Constants.AUTO_UPDATES_CHECK_INTERVAL_WEEKLY);
++                Constants.AUTO_UPDATES_CHECK_INTERVAL_DAILY);
+     }
+ 
+     public static boolean isUpdateCheckEnabled(Context context) {
+diff --git a/app/src/main/res/drawable/bg_chip_accent.xml b/app/src/main/res/drawable/bg_chip_accent.xml
+new file mode 100644
+index 0000000..4115eb2
+--- /dev/null
++++ b/app/src/main/res/drawable/bg_chip_accent.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#1C2E57"/>
++    <corners android:radius="999dp"/>
++    <stroke android:width="1dp" android:color="#3E6AE1"/>
++</shape>
+diff --git a/app/src/main/res/drawable/bg_chip_green.xml b/app/src/main/res/drawable/bg_chip_green.xml
+new file mode 100644
+index 0000000..943285a
+--- /dev/null
++++ b/app/src/main/res/drawable/bg_chip_green.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#132D22"/>
++    <corners android:radius="999dp"/>
++    <stroke android:width="1dp" android:color="#22C55E"/>
++</shape>
+diff --git a/app/src/main/res/drawable/bg_chip_neutral.xml b/app/src/main/res/drawable/bg_chip_neutral.xml
+new file mode 100644
+index 0000000..9832791
+--- /dev/null
++++ b/app/src/main/res/drawable/bg_chip_neutral.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#1E2432"/>
++    <corners android:radius="999dp"/>
++    <stroke android:width="1dp" android:color="#2E374B"/>
++</shape>
+diff --git a/app/src/main/res/drawable/bg_pill_primary.xml b/app/src/main/res/drawable/bg_pill_primary.xml
+new file mode 100644
+index 0000000..d139a33
+--- /dev/null
++++ b/app/src/main/res/drawable/bg_pill_primary.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#40FFFFFF">
++    <item>
++        <shape android:shape="rectangle">
++            <solid android:color="#3E6AE1"/>
++            <corners android:radius="999dp"/>
++        </shape>
++    </item>
++</ripple>
+diff --git a/app/src/main/res/drawable/bg_pill_secondary.xml b/app/src/main/res/drawable/bg_pill_secondary.xml
+new file mode 100644
+index 0000000..b6c0137
+--- /dev/null
++++ b/app/src/main/res/drawable/bg_pill_secondary.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#33FFFFFF">
++    <item>
++        <shape android:shape="rectangle">
++            <solid android:color="#1E2432"/>
++            <corners android:radius="999dp"/>
++            <stroke android:width="1dp" android:color="#30394E"/>
++        </shape>
++    </item>
++</ripple>
+diff --git a/app/src/main/res/drawable/bg_updater_card.xml b/app/src/main/res/drawable/bg_updater_card.xml
+new file mode 100644
+index 0000000..bb06799
+--- /dev/null
++++ b/app/src/main/res/drawable/bg_updater_card.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#141821"/>
++    <corners android:radius="20dp"/>
++    <stroke android:width="1dp" android:color="#262D3D"/>
++</shape>
+diff --git a/app/src/main/res/drawable/bg_updater_card_accent.xml b/app/src/main/res/drawable/bg_updater_card_accent.xml
+new file mode 100644
+index 0000000..cb00217
+--- /dev/null
++++ b/app/src/main/res/drawable/bg_updater_card_accent.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#171C28"/>
++    <corners android:radius="20dp"/>
++    <stroke android:width="1dp" android:color="#3E6AE1"/>
++</shape>
+diff --git a/app/src/main/res/drawable/ic_teslapi5droid_emblem.xml b/app/src/main/res/drawable/ic_teslapi5droid_emblem.xml
+new file mode 100644
+index 0000000..33483ef
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_teslapi5droid_emblem.xml
+@@ -0,0 +1,21 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="56dp"
++    android:height="56dp"
++    android:viewportWidth="64"
++    android:viewportHeight="64">
++    <path
++        android:fillColor="#1A2233"
++        android:strokeColor="#3E6AE1"
++        android:strokeWidth="2.2"
++        android:pathData="M32,4 L54,13 L54,31 C54,45.5 44.6,55.8 32,60 C19.4,55.8 10,45.5 10,31 L10,13 Z"/>
++    <path
++        android:fillColor="#3E6AE1"
++        android:pathData="M18,22 C24,19.2 40,19.2 46,22 L44.5,25.5 C39.5,23.5 24.5,23.5 19.5,25.5 Z"/>
++    <path
++        android:fillColor="#F3F6FA"
++        android:pathData="M29.2,26 L34.8,26 L34.8,47 L29.2,47 Z"/>
++    <path
++        android:fillColor="#22C55E"
++        android:pathData="M32,49.5 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0"/>
++</vector>
+diff --git a/app/src/main/res/layout/activity_updates.xml b/app/src/main/res/layout/activity_updates.xml
+index adfe1a2..6cb2947 100644
+--- a/app/src/main/res/layout/activity_updates.xml
++++ b/app/src/main/res/layout/activity_updates.xml
+@@ -6,119 +6,372 @@
+     android:id="@+id/main_container"
+     android:layout_width="match_parent"
+     android:layout_height="match_parent"
++    android:background="@color/background"
+     android:fitsSystemWindows="true">
+ 
+     <com.google.android.material.appbar.AppBarLayout
+         android:id="@+id/app_bar"
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+-        android:fitsSystemWindows="true"
+-        android:outlineAmbientShadowColor="@android:color/transparent"
+-        android:outlineSpotShadowColor="@android:color/transparent"
+-        android:background="?android:attr/colorPrimary"
+-        android:theme="@style/Theme.CollapsingToolbar.Settings">
+-
+-        <com.google.android.material.appbar.CollapsingToolbarLayout
+-            android:id="@+id/collapsing_toolbar"
++        android:background="@color/background"
++        app:elevation="0dp">
++
++        <androidx.appcompat.widget.Toolbar
++            android:id="@+id/toolbar"
++            android:layout_width="match_parent"
++            android:layout_height="?attr/actionBarSize"
++            android:background="@color/background"
++            app:titleTextColor="@color/tp5_text_primary"
++            android:theme="@style/AppTheme.AppBarOverlay" />
++    </com.google.android.material.appbar.AppBarLayout>
++
++    <androidx.core.widget.NestedScrollView
++        android:layout_width="match_parent"
++        android:layout_height="match_parent"
++        android:clipToPadding="false"
++        android:paddingStart="24dp"
++        android:paddingEnd="24dp"
++        android:paddingTop="8dp"
++        android:paddingBottom="32dp"
++        app:layout_behavior="@string/appbar_scrolling_view_behavior">
++
++        <LinearLayout
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:clipToPadding="false"
+-            app:forceApplySystemWindowInsetTop="true"
+-            app:extraMultilineHeightEnabled="true"
+-            app:contentScrim="@color/toolbar_collapsed"
+-            app:maxLines="3"
+-            app:layout_scrollFlags="scroll|exitUntilCollapsed|snap"
+-            app:scrimAnimationDuration="50"
+-            app:scrimVisibleHeightTrigger="@dimen/settingslib_scrim_visible_height_trigger"
+-            app:statusBarScrim="@null"
+-            app:titleCollapseMode="fade"
+-            app:collapsedTitleTextAppearance="@style/CollapsingToolbarTitle.Collapsed"
+-            app:expandedTitleTextAppearance="@style/CollapsingToolbarTitle.Expanded"
+-            app:expandedTitleMarginStart="@dimen/expanded_title_margin_start"
+-            app:expandedTitleMarginEnd="@dimen/expanded_title_margin_end"
+-            app:toolbarId="@id/action_bar">
+-
+-            <RelativeLayout
++            android:orientation="vertical"
++            android:maxWidth="880dp"
++            android:layout_gravity="center_horizontal">
++
++            <!-- HERO SYSTEM STATUS CARD -->
++            <LinearLayout
+                 android:id="@+id/header_container"
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:layout_marginTop="86dp"
+-                android:paddingBottom="16dp"
+-                android:paddingEnd="16dp"
+-                android:paddingStart="16dp"
+-                app:layout_collapseMode="parallax">
++                android:background="@drawable/bg_updater_card"
++                android:orientation="vertical"
++                android:padding="24dp"
++                android:layout_marginBottom="16dp">
++
++                <LinearLayout
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:orientation="horizontal"
++                    android:gravity="center_vertical">
++
++                    <ImageView
++                        android:layout_width="56dp"
++                        android:layout_height="56dp"
++                        android:src="@drawable/ic_teslapi5droid_emblem"
++                        android:contentDescription="@null" />
++
++                    <LinearLayout
++                        android:layout_width="0dp"
++                        android:layout_height="wrap_content"
++                        android:layout_weight="1"
++                        android:layout_marginStart="16dp"
++                        android:orientation="vertical">
++
++                        <TextView
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:text="TeslaPi5Droid OS"
++                            android:textColor="@color/tp5_text_secondary"
++                            android:textSize="13sp"
++                            android:letterSpacing="0.06"
++                            android:textAllCaps="true" />
++
++                        <TextView
++                            android:id="@+id/header_title"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:textColor="@color/tp5_text_primary"
++                            android:textSize="28sp"
++                            android:textStyle="bold"
++                            tools:text="0.2.0-beta" />
++                    </LinearLayout>
++
++                    <TextView
++                        android:id="@+id/status_pill"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:background="@drawable/bg_chip_green"
++                        android:paddingStart="14dp"
++                        android:paddingEnd="14dp"
++                        android:paddingTop="6dp"
++                        android:paddingBottom="6dp"
++                        android:text="Up to date"
++                        android:textColor="#4ADE80"
++                        android:textSize="12sp"
++                        android:textStyle="bold" />
++                </LinearLayout>
++
++                <!-- Hardware & Build Badges Row -->
++                <LinearLayout
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:orientation="horizontal"
++                    android:layout_marginTop="18dp">
++
++                    <TextView
++                        android:id="@+id/chip_channel"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:background="@drawable/bg_chip_accent"
++                        android:paddingStart="12dp"
++                        android:paddingEnd="12dp"
++                        android:paddingTop="5dp"
++                        android:paddingBottom="5dp"
++                        android:textColor="#93B4FF"
++                        android:textSize="12sp"
++                        android:textStyle="bold"
++                        tools:text="BETA" />
++
++                    <TextView
++                        android:id="@+id/chip_slot"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:layout_marginStart="8dp"
++                        android:background="@drawable/bg_chip_neutral"
++                        android:paddingStart="12dp"
++                        android:paddingEnd="12dp"
++                        android:paddingTop="5dp"
++                        android:paddingBottom="5dp"
++                        android:textColor="@color/tp5_text_secondary"
++                        android:textSize="12sp"
++                        tools:text="Slot A" />
++
++                    <TextView
++                        android:id="@+id/chip_storage"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:layout_marginStart="8dp"
++                        android:background="@drawable/bg_chip_neutral"
++                        android:paddingStart="12dp"
++                        android:paddingEnd="12dp"
++                        android:paddingTop="5dp"
++                        android:paddingBottom="5dp"
++                        android:textColor="@color/tp5_text_secondary"
++                        android:textSize="12sp"
++                        tools:text="M.2 NVMe" />
++
++                    <TextView
++                        android:id="@+id/header_build_version"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:layout_marginStart="8dp"
++                        android:background="@drawable/bg_chip_neutral"
++                        android:paddingStart="12dp"
++                        android:paddingEnd="12dp"
++                        android:paddingTop="5dp"
++                        android:paddingBottom="5dp"
++                        android:textColor="@color/tp5_text_secondary"
++                        android:textSize="12sp"
++                        tools:text="Android 14" />
++                </LinearLayout>
++
++                <!-- Build Date + Last Check + Check Button -->
++                <LinearLayout
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:orientation="horizontal"
++                    android:gravity="center_vertical"
++                    android:layout_marginTop="18dp">
++
++                    <LinearLayout
++                        android:layout_width="0dp"
++                        android:layout_height="wrap_content"
++                        android:layout_weight="1"
++                        android:orientation="vertical">
++
++                        <TextView
++                            android:id="@+id/header_build_date"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:textColor="@color/tp5_text_secondary"
++                            android:textSize="13sp"
++                            tools:text="Built 29 December 2026" />
++
++                        <TextView
++                            android:id="@+id/header_last_check"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="2dp"
++                            android:textColor="@color/tp5_text_muted"
++                            android:textSize="12sp"
++                            tools:text="Last checked: Today" />
++                    </LinearLayout>
++
++                    <Button
++                        android:id="@+id/btn_check_updates"
++                        android:layout_width="wrap_content"
++                        android:layout_height="44dp"
++                        android:background="@drawable/bg_pill_primary"
++                        android:paddingStart="22dp"
++                        android:paddingEnd="22dp"
++                        android:text="Check for Updates"
++                        android:textAllCaps="false"
++                        android:textColor="#FFFFFF"
++                        android:textSize="14sp"
++                        android:textStyle="bold" />
++                </LinearLayout>
++            </LinearLayout>
++
++            <!-- AVAILABLE UPDATES LIST -->
++            <androidx.recyclerview.widget.RecyclerView
++                android:id="@+id/recycler_view"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:nestedScrollingEnabled="false"
++                android:clipToPadding="false"
++                android:layout_marginBottom="16dp" />
++
++            <!-- UP-TO-DATE EMPTY STATE CARD -->
++            <LinearLayout
++                android:id="@+id/no_new_updates_view"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:background="@drawable/bg_updater_card"
++                android:orientation="vertical"
++                android:gravity="center"
++                android:padding="28dp"
++                android:layout_marginBottom="16dp">
+ 
+                 <TextView
+-                    android:id="@+id/header_title"
+                     android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+-                    android:fontFamily="sans-serif-light"
+-                    android:paddingBottom="16dp"
+-                    android:textColor="?android:attr/textColorPrimary"
+-                    android:textSize="56sp"
+-                    tools:text="LineageOS\n20"/>
++                    android:text="Your TeslaPi5Droid is up to date"
++                    android:textColor="@color/tp5_text_primary"
++                    android:textSize="16sp"
++                    android:textStyle="bold" />
+ 
+                 <TextView
+-                    android:id="@+id/header_build_version"
+                     android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+-                    android:layout_below="@id/header_title"
+-                    android:textColor="?android:attr/textColorPrimary"
+-                    android:textSize="12sp"
+-                    tools:text="Android 13"/>
++                    android:layout_marginTop="6dp"
++                    android:gravity="center"
++                    android:text="Background checks run automatically every 24 hours over Wi-Fi or 4G."
++                    android:textColor="@color/tp5_text_secondary"
++                    android:textSize="13sp" />
++            </LinearLayout>
++
++            <!-- RELEASE NOTES CARD (Async GitHub Releases API) -->
++            <LinearLayout
++                android:id="@+id/release_notes_card"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:background="@drawable/bg_updater_card"
++                android:orientation="vertical"
++                android:padding="22dp"
++                android:layout_marginBottom="16dp">
++
++                <LinearLayout
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:orientation="horizontal"
++                    android:gravity="center_vertical">
++
++                    <TextView
++                        android:id="@+id/release_notes_title"
++                        android:layout_width="0dp"
++                        android:layout_height="wrap_content"
++                        android:layout_weight="1"
++                        android:text="Release Highlights"
++                        android:textColor="@color/tp5_text_primary"
++                        android:textSize="16sp"
++                        android:textStyle="bold" />
++
++                    <TextView
++                        android:id="@+id/release_notes_tag"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:textColor="@color/tp5_text_muted"
++                        android:textSize="12sp"
++                        tools:text="v0.2.0-beta" />
++                </LinearLayout>
+ 
+                 <TextView
+-                    android:id="@+id/header_build_date"
+-                    android:layout_width="wrap_content"
++                    android:id="@+id/release_notes_body"
++                    android:layout_width="match_parent"
+                     android:layout_height="wrap_content"
+-                    android:layout_below="@id/header_build_version"
+-                    android:textColor="?android:attr/textColorPrimary"
+-                    android:textSize="12sp"
+-                    tools:text="1970-01-01"/>
++                    android:layout_marginTop="10dp"
++                    android:lineSpacingExtra="4dp"
++                    android:text="Loading latest release notes from GitHub…"
++                    android:textColor="@color/tp5_text_secondary"
++                    android:textSize="13sp" />
++            </LinearLayout>
++
++            <!-- PROJECT & HARDWARE INFO CARD -->
++            <LinearLayout
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:background="@drawable/bg_updater_card"
++                android:orientation="vertical"
++                android:padding="22dp">
+ 
+                 <TextView
+-                    android:id="@+id/header_last_check"
+                     android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+-                    android:layout_below="@id/header_build_date"
+-                    android:layout_marginTop="8dp"
+-                    android:textColor="?android:attr/textColorPrimary"
+-                    android:textSize="12sp"
+-                    tools:text="Last checked: 1970-01-01"/>
+-            </RelativeLayout>
+-
+-            <androidx.appcompat.widget.Toolbar
+-                android:id="@+id/toolbar"
+-                android:layout_width="match_parent"
+-                android:layout_height="?attr/actionBarSize"
+-                android:theme="?android:attr/actionBarTheme"
+-                android:transitionName="shared_element_view"
+-                app:layout_collapseMode="pin"/>
+-        </com.google.android.material.appbar.CollapsingToolbarLayout>
+-    </com.google.android.material.appbar.AppBarLayout>
++                    android:text="About TeslaPi5Droid"
++                    android:textColor="@color/tp5_text_primary"
++                    android:textSize="16sp"
++                    android:textStyle="bold" />
+ 
+-    <androidx.core.widget.NestedScrollView
+-        android:id="@+id/no_new_updates_view"
+-        android:layout_width="match_parent"
+-        android:layout_height="match_parent"
+-        android:padding="46dp"
+-        app:layout_behavior="@string/appbar_scrolling_view_behavior">
++                <TextView
++                    android:id="@+id/project_info_subtitle"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="6dp"
++                    android:lineSpacingExtra="3dp"
++                    android:text="Independent Raspberry Pi 5 (BCM2712) Android 14 automotive OS with native NVMe A/B OTA updates, local Tesla BLE telemetry, and tesladroid.eu HTTPS streaming."
++                    android:textColor="@color/tp5_text_secondary"
++                    android:textSize="13sp" />
+ 
+-        <TextView
+-            android:layout_width="match_parent"
+-            android:layout_height="wrap_content"
+-            android:gravity="center"
+-            android:text="@string/list_no_updates"
+-            android:textColor="?android:textColorSecondary" />
+-    </androidx.core.widget.NestedScrollView>
++                <LinearLayout
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:orientation="horizontal"
++                    android:layout_marginTop="16dp">
+ 
+-    <androidx.recyclerview.widget.RecyclerView
+-        android:id="@+id/recycler_view"
+-        android:layout_width="match_parent"
+-        android:layout_height="match_parent"
+-        android:clipToPadding="false"
+-        android:paddingBottom="5dp"
+-        android:scrollbars="vertical"
+-        app:layout_behavior="@string/appbar_scrolling_view_behavior"
+-        tools:listitem="@layout/update_item_view" />
++                    <Button
++                        android:id="@+id/btn_open_website"
++                        android:layout_width="wrap_content"
++                        android:layout_height="40dp"
++                        android:background="@drawable/bg_pill_secondary"
++                        android:paddingStart="18dp"
++                        android:paddingEnd="18dp"
++                        android:text="tesladroid.eu"
++                        android:textAllCaps="false"
++                        android:textColor="@color/tp5_text_primary"
++                        android:textSize="13sp" />
++
++                    <Button
++                        android:id="@+id/btn_open_github"
++                        android:layout_width="wrap_content"
++                        android:layout_height="40dp"
++                        android:layout_marginStart="10dp"
++                        android:background="@drawable/bg_pill_secondary"
++                        android:paddingStart="18dp"
++                        android:paddingEnd="18dp"
++                        android:text="GitHub Releases"
++                        android:textAllCaps="false"
++                        android:textColor="@color/tp5_text_primary"
++                        android:textSize="13sp" />
++
++                    <Button
++                        android:id="@+id/btn_open_prefs"
++                        android:layout_width="wrap_content"
++                        android:layout_height="40dp"
++                        android:layout_marginStart="10dp"
++                        android:background="@drawable/bg_pill_secondary"
++                        android:paddingStart="18dp"
++                        android:paddingEnd="18dp"
++                        android:text="Auto-Check Settings"
++                        android:textAllCaps="false"
++                        android:textColor="@color/tp5_text_primary"
++                        android:textSize="13sp" />
++                </LinearLayout>
++            </LinearLayout>
++
++        </LinearLayout>
++    </androidx.core.widget.NestedScrollView>
+ </androidx.coordinatorlayout.widget.CoordinatorLayout>
+diff --git a/app/src/main/res/layout/update_item_view.xml b/app/src/main/res/layout/update_item_view.xml
+index 7198c37..b445790 100644
+--- a/app/src/main/res/layout/update_item_view.xml
++++ b/app/src/main/res/layout/update_item_view.xml
+@@ -1,25 +1,20 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<androidx.cardview.widget.CardView
++<LinearLayout
+     xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:app="http://schemas.android.com/apk/res-auto"
+     xmlns:tools="http://schemas.android.com/tools"
+     android:layout_width="match_parent"
+     android:layout_height="wrap_content"
+-    android:focusable="true"
+-    android:foreground="?attr/selectableItemBackground"
+-    android:nextFocusRight="@+id/update_action"
+-    android:layout_marginTop="8dp"
+-    android:layout_marginStart="8dp"
+-    android:layout_marginEnd="8dp"
+-    app:cardCornerRadius="16dp"
+-    app:contentPadding="16dp">
++    android:layout_marginBottom="12dp"
++    android:background="@drawable/bg_updater_card_accent"
++    android:orientation="vertical"
++    android:padding="22dp"
++    android:focusable="true">
+ 
+     <LinearLayout
+         android:layout_width="match_parent"
+-        android:layout_height="match_parent"
++        android:layout_height="wrap_content"
+         android:orientation="horizontal"
+-        android:weightSum="1"
+-        android:baselineAligned="false">
++        android:gravity="center_vertical">
+ 
+         <LinearLayout
+             android:layout_width="0dp"
+@@ -31,93 +26,105 @@
+                 android:id="@+id/build_version"
+                 android:layout_width="wrap_content"
+                 android:layout_height="wrap_content"
+-                android:alpha="0.87"
+-                android:drawablePadding="8dp"
+                 android:maxLines="1"
+-                android:paddingBottom="8sp"
+-                android:textColor="?android:attr/textColorPrimary"
+-                android:textSize="16sp"
+-                tools:text="LineageOS 20" />
++                android:textColor="@color/tp5_text_primary"
++                android:textSize="20sp"
++                android:textStyle="bold"
++                tools:text="TeslaPi5Droid 0.2.1-beta" />
+ 
+-            <TextView
+-                android:id="@+id/build_date"
++            <LinearLayout
+                 android:layout_width="wrap_content"
+                 android:layout_height="wrap_content"
+-                android:maxLines="1"
+-                android:textSize="14sp"
+-                tools:text="18 June 2023" />
+-
+-            <RelativeLayout
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content">
+-
+-                <LinearLayout
+-                    android:layout_width="match_parent"
+-                    android:layout_height="wrap_content"
+-                    android:id="@+id/progress"
+-                    android:visibility="invisible"
+-                    tools:visibility="visible">
+-
+-                    <ProgressBar
+-                        android:id="@+id/progress_bar"
+-                        style="@style/Widget.AppCompat.ProgressBar.Horizontal"
+-                        android:layout_width="0dp"
+-                        android:layout_weight="1"
+-                        android:layout_height="wrap_content"
+-                        android:paddingTop="4sp"
+-                        tools:progress="65" />
+-
+-                    <TextView
+-                        android:id="@+id/progress_percent"
+-                        android:layout_width="wrap_content"
+-                        android:layout_height="wrap_content"
+-                        android:paddingStart="8dp"
+-                        android:paddingEnd="8dp"
+-                        tools:text="65%" />
+-                </LinearLayout>
++                android:layout_marginTop="4dp"
++                android:orientation="horizontal">
+ 
+                 <TextView
+-                    android:id="@+id/progress_text"
++                    android:id="@+id/build_date"
+                     android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+-                    android:layout_below="@id/progress"
+-                    android:ellipsize="marquee"
+-                    android:singleLine="true"
+-                    android:visibility="invisible"
+-                    tools:text="162 of 1.1 GB (3 minutes left)"
+-                    tools:visibility="visible" />
++                    android:maxLines="1"
++                    android:textColor="@color/tp5_text_secondary"
++                    android:textSize="13sp"
++                    tools:text="30 December 2026" />
+ 
+                 <TextView
+                     android:id="@+id/build_size"
+                     android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+-                    android:paddingTop="8sp"
++                    android:layout_marginStart="12dp"
+                     android:singleLine="true"
+-                    tools:text="1.1 GB"
+-                    tools:visibility="invisible" />
+-            </RelativeLayout>
++                    android:textColor="#93B4FF"
++                    android:textSize="13sp"
++                    android:textStyle="bold"
++                    tools:text="1.1 GB" />
++            </LinearLayout>
+         </LinearLayout>
+ 
+-        <LinearLayout
++        <Button
++            android:id="@id/update_action"
++            android:layout_width="wrap_content"
++            android:layout_height="44dp"
++            android:background="@drawable/bg_pill_primary"
++            android:paddingStart="22dp"
++            android:paddingEnd="22dp"
++            android:textAllCaps="false"
++            android:textColor="#FFFFFF"
++            android:textSize="14sp"
++            android:textStyle="bold"
++            tools:text="Download" />
++
++        <ImageButton
++            android:id="@+id/update_menu"
++            style="?android:attr/actionOverflowButtonStyle"
+             android:layout_width="wrap_content"
+             android:layout_height="wrap_content"
+-            android:orientation="vertical">
+-            <ImageButton
+-                android:id="@+id/update_menu"
+-                style="?android:attr/actionOverflowButtonStyle"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:layout_gravity="end"
+-                android:padding="8dp"
+-                android:contentDescription="@null" />
+-            <Button
+-                android:id="@id/update_action"
+-                style="@style/Widget.AppCompat.Button.Borderless.Colored"
+-                android:background="?android:selectableItemBackgroundBorderless"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:padding="8dp"
+-                tools:text="Pause" />
+-        </LinearLayout>
++            android:layout_marginStart="4dp"
++            android:padding="8dp"
++            android:tint="@color/tp5_text_secondary"
++            android:contentDescription="@null" />
++    </LinearLayout>
++
++    <LinearLayout
++        android:id="@+id/progress"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="14dp"
++        android:gravity="center_vertical"
++        android:orientation="horizontal"
++        android:visibility="gone"
++        tools:visibility="visible">
++
++        <ProgressBar
++            android:id="@+id/progress_bar"
++            style="@style/Widget.AppCompat.ProgressBar.Horizontal"
++            android:layout_width="0dp"
++            android:layout_weight="1"
++            android:layout_height="wrap_content"
++            android:progressTint="#3E6AE1"
++            android:progressBackgroundTint="#262D3D"
++            tools:progress="65" />
++
++        <TextView
++            android:id="@+id/progress_percent"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:paddingStart="12dp"
++            android:textColor="@color/tp5_text_primary"
++            android:textSize="13sp"
++            android:textStyle="bold"
++            tools:text="65%" />
+     </LinearLayout>
+-</androidx.cardview.widget.CardView>
++
++    <TextView
++        android:id="@+id/progress_text"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:ellipsize="end"
++        android:singleLine="true"
++        android:textColor="@color/tp5_text_secondary"
++        android:textSize="12sp"
++        android:visibility="gone"
++        tools:text="162 MB of 1.1 GB · 3 minutes left"
++        tools:visibility="visible" />
++</LinearLayout>
+diff --git a/app/src/main/res/values/bools.xml b/app/src/main/res/values/bools.xml
+index 8851bf8..87d364c 100644
+--- a/app/src/main/res/values/bools.xml
++++ b/app/src/main/res/values/bools.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <bool name="theme_is_light">true</bool>
++    <bool name="theme_is_light">false</bool>
+ </resources>
+diff --git a/app/src/main/res/values/colors.xml b/app/src/main/res/values/colors.xml
+index 3f37f9c..4ead118 100644
+--- a/app/src/main/res/values/colors.xml
++++ b/app/src/main/res/values/colors.xml
+@@ -1,13 +1,18 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <color name="theme_primary">#f5f5f5</color>
+-    <color name="theme_primary_dark">#e0e0e0</color>
+-    <color name="theme_accent">@*android:color/accent_device_default_light</color>
+-    <color name="background">@android:color/system_neutral1_50</color>
+-    <color name="toolbar_collapsed">@android:color/system_neutral1_100</color>
+-    <color name="tv_background">#FF0E0E0F</color>
+-    <color name="tv_card_background">#222222</color>
+-
+-    <color name="inverted">#212121</color>
+-    <color name="ic_background">#333333</color>
++    <color name="theme_primary">#0B0D12</color>
++    <color name="theme_primary_dark">#0B0D12</color>
++    <color name="theme_accent">#3E6AE1</color>
++    <color name="background">#0B0D12</color>
++    <color name="toolbar_collapsed">#11151E</color>
++    <color name="tv_background">#0B0D12</color>
++    <color name="tv_card_background">#141821</color>
++    <color name="inverted">#F3F6FA</color>
++    <color name="ic_background">#141821</color>
++    <color name="tp5_text_primary">#F3F6FA</color>
++    <color name="tp5_text_secondary">#9AA3B5</color>
++    <color name="tp5_text_muted">#6E788C</color>
++    <color name="tp5_accent">#3E6AE1</color>
++    <color name="tp5_green">#22C55E</color>
++    <color name="tp5_card">#141821</color>
+ </resources>
+diff --git a/app/src/main/res/values/styles.xml b/app/src/main/res/values/styles.xml
+index c3efca4..a05a7d3 100644
+--- a/app/src/main/res/values/styles.xml
++++ b/app/src/main/res/values/styles.xml
+@@ -1,27 +1,29 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <style name="AppTheme" parent="Theme.AppCompat.DayNight">
++    <style name="AppTheme" parent="Theme.AppCompat">
+         <item name="colorPrimary">@color/theme_primary</item>
+         <item name="colorPrimaryDark">@color/theme_primary_dark</item>
+         <item name="colorAccent">@color/theme_accent</item>
+         <item name="windowActionModeOverlay">true</item>
+-        <item name="android:windowLightStatusBar">@bool/theme_is_light</item>
+-        <item name="android:windowLightNavigationBar">@bool/theme_is_light</item>
++        <item name="android:windowLightStatusBar">false</item>
++        <item name="android:windowLightNavigationBar">false</item>
+         <item name="android:windowBackground">@color/background</item>
++        <item name="android:textColorPrimary">@color/tp5_text_primary</item>
++        <item name="android:textColorSecondary">@color/tp5_text_secondary</item>
+     </style>
+ 
+     <style name="AppTheme.NoActionBar">
+         <item name="windowActionBar">false</item>
+         <item name="windowNoTitle">true</item>
+         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+-        <item name="android:statusBarColor">@android:color/transparent</item>
+-        <item name="android:navigationBarColor">@android:color/transparent</item>
++        <item name="android:statusBarColor">@color/background</item>
++        <item name="android:navigationBarColor">@color/background</item>
+     </style>
+ 
+-    <style name="AppTheme.AppBarOverlay" parent="ThemeOverlay.AppCompat.ActionBar" />
++    <style name="AppTheme.AppBarOverlay" parent="ThemeOverlay.AppCompat.Dark.ActionBar" />
+ 
+     <style name="TextAppearanceInverted" parent="TextAppearance.AppCompat.Widget.ActionBar.Title">
+-        <item name="android:textColor">@color/inverted</item>
++        <item name="android:textColor">@color/tp5_text_primary</item>
+     </style>
+     <style name="TextAppearanceTransparent" parent="TextAppearance.AppCompat.Widget.ActionBar.Title">
+         <item name="android:textColor">@android:color/transparent</item>
+-- 
+2.43.0
+

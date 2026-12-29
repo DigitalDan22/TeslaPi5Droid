@@ -1,0 +1,27 @@
+From 36f8e1686323dbfa85af0cf54f0107d42338c8b1 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 22:53:58 +0000
+Subject: [PATCH] rpi5: sign ThemePicker with platform certificate for
+ privileged wallpaper permissions
+
+Change-Id: I8eb5cd941d3e8a45c0cb28b7931c366c9dbb660d
+---
+ Android.bp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Android.bp b/Android.bp
+index f6c8558..234700a 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -102,7 +102,7 @@ java_defaults {
+         enabled: false,
+     },
+     kotlincflags: ["-Xjvm-default=enable"],
+-    certificate: "",
++    certificate: "platform",
+ 
+     privileged: true,
+     system_ext_specific: true,
+-- 
+2.43.0
+

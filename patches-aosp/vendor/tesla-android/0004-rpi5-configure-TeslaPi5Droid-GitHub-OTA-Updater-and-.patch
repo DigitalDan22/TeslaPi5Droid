@@ -1,4 +1,4 @@
-From b3406e8a7074a56eac39e69e029236cbd1256df3 Mon Sep 17 00:00:00 2001
+From d1657313b5d2e97a10446fa85a3afcc577a5d675 Mon Sep 17 00:00:00 2001
 From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 23:03:09 +0000
 Subject: [PATCH] rpi5: configure TeslaPi5Droid GitHub OTA Updater and public
@@ -62,7 +62,7 @@ index 0000000..d6f555f
 +s4sWSp9VEXdT3L6L/A0F0PI=
 +-----END CERTIFICATE-----
 diff --git a/vendor.mk b/vendor.mk
-index d801089..8a017c3 100755
+index d801089..85706ef 100755
 --- a/vendor.mk
 +++ b/vendor.mk
 @@ -3,18 +3,18 @@
@@ -70,7 +70,7 @@ index d801089..8a017c3 100755
  
  PRODUCT_PROPERTY_OVERRIDES += \
 -    ro.tesla-android.build.version=2026.22.1 \
-+    ro.tesla-android.build.version=0.1.1-alpha \
++    ro.tesla-android.build.version=0.1.2-alpha \
  
  ################################################################################
  

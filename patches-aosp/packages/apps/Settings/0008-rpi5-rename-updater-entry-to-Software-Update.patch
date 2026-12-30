@@ -1,0 +1,36 @@
+From e13b23130eecea761756a11cc9b3e1066a645d24 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 00:13:41 +0000
+Subject: [PATCH] rpi5: rename System updates to Software Update / Keeping your
+ Pi 5 up-to-date
+
+Change-Id: I726d0f21ae1e4b799c66ace72da33a3e0a940ec6
+---
+ res/values/strings.xml | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/res/values/strings.xml b/res/values/strings.xml
+index fa79cbb..3a0c8b6 100644
+--- a/res/values/strings.xml
++++ b/res/values/strings.xml
+@@ -2630,7 +2630,7 @@
+     <string name="pin_failed">SIM PIN operation failed!</string>
+ 
+     <!-- About phone screen, list item title.  Takes the user to the screen for seeing and installing system updates. [CHAR LIMIT=40] -->
+-    <string name="system_update_settings_list_item_title">System updates</string>
++    <string name="system_update_settings_list_item_title">Software Update</string>
+     <!-- About phone screen, list item summary.  Takes the user to the screen for seeing and installing system updates. [CHAR LIMIT=40] -->
+     <string name="system_update_settings_list_item_summary">""</string>
+ 
+@@ -9277,7 +9277,7 @@
+     <string name="users_summary">Signed in as <xliff:g id="user_name" example="Jason">%1$s</xliff:g></string>
+ 
+     <!-- Summary of Android version info [CHAR LIMIT=NONE] -->
+-    <string name="android_version_summary">Updated to Android <xliff:g id="version" example="6.0">%1$s</xliff:g></string>
++    <string name="android_version_summary">Keeping your Pi 5 up-to-date</string>
+     <!-- Summary of Android version info (when there is a pending upgrade available) [CHAR LIMIT=NONE] -->
+     <string name="android_version_pending_update_summary">Update available</string>
+ 
+-- 
+2.43.0
+

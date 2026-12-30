@@ -1,0 +1,179 @@
+From cc93223cfa0b455587496f995af640fb69512901 Mon Sep 17 00:00:00 2001
+From: Daniel Moore <107617429+DigitalDan22@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 00:13:39 +0000
+Subject: [PATCH] rpi5: Software Update branding, Beta/Production track
+ selector, and GitHub Beta release notes fix
+
+---
+ .../lineageos/updater/UpdatesActivity.java    | 43 +++++++++++++++++--
+ .../org/lineageos/updater/misc/Utils.java     | 35 ++++++++++++++-
+ app/src/main/res/values/strings.xml           |  4 +-
+ 3 files changed, 75 insertions(+), 7 deletions(-)
+
+diff --git a/app/src/main/java/org/lineageos/updater/UpdatesActivity.java b/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
+index a381207..dccc653 100644
+--- a/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
++++ b/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
+@@ -53,6 +53,7 @@ import java.io.InputStreamReader;
+ import java.net.HttpURLConnection;
+ import java.net.URL;
+ import java.util.concurrent.Executors;
++import org.json.JSONArray;
+ import org.json.JSONObject;
+ 
+ import androidx.activity.result.ActivityResultLauncher;
+@@ -184,7 +185,8 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+             // Populate TeslaPi5Droid hardware & channel pills
+             TextView chipChannel = findViewById(R.id.chip_channel);
+             if (chipChannel != null) {
+-                chipChannel.setText(SystemProperties.get(Constants.PROP_RELEASE_TYPE, "BETA"));
++                chipChannel.setText(Utils.getSelectedTrack(this) + " ▾");
++                chipChannel.setOnClickListener(v -> showTrackPickerDialog());
+             }
+             TextView chipSlot = findViewById(R.id.chip_slot);
+             if (chipSlot != null) {
+@@ -376,7 +378,7 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+         UpdaterController controller = mUpdaterService.getUpdaterController();
+         boolean newUpdates = false;
+ 
+-        List<UpdateInfo> updates = Utils.parseJson(jsonFile, true);
++        List<UpdateInfo> updates = Utils.parseJson(jsonFile, true, Utils.getSelectedTrack(this));
+         List<String> updatesOnline = new ArrayList<>();
+         for (UpdateInfo update : updates) {
+             newUpdates |= controller.addUpdate(update);
+@@ -523,6 +525,32 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+         headerLastCheck.setText(lastCheckString);
+     }
+ 
++
++    private void showTrackPickerDialog() {
++        final String[] labels = new String[]{
++                "Beta Updates (Recommended — latest features & fixes)",
++                "Production Updates (Stable releases only)"
++        };
++        final String[] values = new String[]{"BETA", "PRODUCTION"};
++        String cur = Utils.getSelectedTrack(this);
++        int checked = "PRODUCTION".equalsIgnoreCase(cur) ? 1 : 0;
++        new AlertDialog.Builder(this)
++                .setTitle("Release Track")
++                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
++                    String chosen = values[which];
++                    Utils.setSelectedTrack(this, chosen);
++                    TextView chipChannel = findViewById(R.id.chip_channel);
++                    if (chipChannel != null) {
++                        chipChannel.setText(chosen + " ▾");
++                    }
++                    dialog.dismiss();
++                    fetchReleaseNotesAsync();
++                    downloadUpdatesList(true);
++                })
++                .setNegativeButton(android.R.string.cancel, null)
++                .show();
++    }
++
+     private void openExternalUrl(String url) {
+         try {
+             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+@@ -539,7 +567,11 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+         Executors.newSingleThreadExecutor().execute(() -> {
+             HttpURLConnection conn = null;
+             try {
+-                URL url = new URL("https://api.github.com/repos/DigitalDan22/TeslaPi5Droid/releases/latest");
++                String track = Utils.getSelectedTrack(this);
++                boolean prodOnly = "PRODUCTION".equalsIgnoreCase(track);
++                URL url = new URL(prodOnly
++                        ? "https://api.github.com/repos/DigitalDan22/TeslaPi5Droid/releases/latest"
++                        : "https://api.github.com/repos/DigitalDan22/TeslaPi5Droid/releases?per_page=1");
+                 conn = (HttpURLConnection) url.openConnection();
+                 conn.setRequestMethod("GET");
+                 conn.setConnectTimeout(6000);
+@@ -552,7 +584,10 @@ public class UpdatesActivity extends UpdatesListActivity implements UpdateImport
+                         String line;
+                         while ((line = br.readLine()) != null) sb.append(line);
+                     }
+-                    JSONObject obj = new JSONObject(sb.toString());
++                    String bodyStr = sb.toString().trim();
++                    JSONObject obj = bodyStr.startsWith("[")
++                            ? (new JSONArray(bodyStr).length() > 0 ? new JSONArray(bodyStr).getJSONObject(0) : new JSONObject())
++                            : new JSONObject(bodyStr);
+                     final String tag = obj.optString("tag_name", "");
+                     final String name = obj.optString("name", "Latest Release");
+                     String rawBody = obj.optString("body", "");
+diff --git a/app/src/main/java/org/lineageos/updater/misc/Utils.java b/app/src/main/java/org/lineageos/updater/misc/Utils.java
+index 5449fff..230facf 100644
+--- a/app/src/main/java/org/lineageos/updater/misc/Utils.java
++++ b/app/src/main/java/org/lineageos/updater/misc/Utils.java
+@@ -95,6 +95,34 @@ public class Utils {
+         return update;
+     }
+ 
++
++    public static final String PREF_UPDATE_TRACK = "update_track_channel";
++
++    public static String getSelectedTrack(Context context) {
++        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
++        String defTrack = SystemProperties.get(Constants.PROP_RELEASE_TYPE, "BETA");
++        if ("STABLE".equalsIgnoreCase(defTrack)) defTrack = "PRODUCTION";
++        return prefs.getString(PREF_UPDATE_TRACK, defTrack.toUpperCase(Locale.US));
++    }
++
++    public static void setSelectedTrack(Context context, String track) {
++        PreferenceManager.getDefaultSharedPreferences(context)
++                .edit().putString(PREF_UPDATE_TRACK, track).apply();
++        try {
++            SystemProperties.set(Constants.PROP_RELEASE_TYPE, track);
++        } catch (Exception ignored) {}
++    }
++
++    public static boolean matchesTrack(String romType, String selectedTrack) {
++        String rt = romType == null ? "" : romType.trim().toUpperCase(Locale.US);
++        String tr = selectedTrack == null ? "BETA" : selectedTrack.trim().toUpperCase(Locale.US);
++        if ("PRODUCTION".equals(tr) || "STABLE".equals(tr)) {
++            return "PRODUCTION".equals(rt) || "STABLE".equals(rt) || "OFFICIAL".equals(rt) || "RELEASE".equals(rt);
++        }
++        // Beta track receives both Beta and Production/Stable builds
++        return !"ALPHA".equals(rt);
++    }
++
+     public static boolean isCompatible(UpdateBaseInfo update) {
+         if (!SystemProperties.getBoolean(Constants.PROP_UPDATER_ALLOW_DOWNGRADING, false)
+                 && update.getTimestamp() <= BuildInfoUtils.getBuildDateTimestamp()) {
+@@ -111,6 +139,11 @@ public class Utils {
+ 
+     public static List<UpdateInfo> parseJson(File file, boolean compatibleOnly)
+             throws IOException, JSONException {
++        return parseJson(file, compatibleOnly, SystemProperties.get(Constants.PROP_RELEASE_TYPE, "BETA"));
++    }
++
++    public static List<UpdateInfo> parseJson(File file, boolean compatibleOnly, String track)
++            throws IOException, JSONException {
+         List<UpdateInfo> updates = new ArrayList<>();
+ 
+         StringBuilder json = new StringBuilder();
+@@ -128,7 +161,7 @@ public class Utils {
+             }
+             try {
+                 UpdateInfo update = parseJsonUpdate(updatesList.getJSONObject(i));
+-                if (!compatibleOnly || isCompatible(update)) {
++                if (!compatibleOnly || (isCompatible(update) && matchesTrack(update.getType(), track))) {
+                     updates.add(update);
+                 } else {
+                     Log.d(TAG, "Ignoring incompatible update " + update.getName());
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 5e9bc8f..9cbbbe7 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -15,8 +15,8 @@
+      limitations under the License.
+ -->
+ <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+-    <string name="app_name">Updater</string>
+-    <string name="display_name">Updater</string>
++    <string name="app_name">Software Update</string>
++    <string name="display_name">Software Update</string>
+ 
+     <!-- Directory where the update files will be downloaded and stored.
+          WARNING: The application can and will delete any unknown file. -->
+-- 
+2.43.0
+
